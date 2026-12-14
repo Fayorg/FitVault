@@ -9,7 +9,7 @@ struct FitVaultCommand: AsyncParsableCommand {
         commandName: "fitvault",
         abstract: "Keep a local, private copy of your Garmin Connect data.",
         version: Vault.version,
-        subcommands: [SyncCommand.self, SetupCommand.self, StatusCommand.self, KeyCommand.self, DatabaseCommand.self]
+        subcommands: [SyncCommand.self, SetupCommand.self, StatusCommand.self, ExportCommand.self, BackupCommand.self, KeyCommand.self, DatabaseCommand.self]
     )
 }
 
