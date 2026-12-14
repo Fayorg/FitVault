@@ -4,7 +4,7 @@ A macOS menu bar app that keeps a local copy of your Garmin Connect data, expose
 
 Built on [swift-garmin-personal-api](https://github.com/Fayorg/swift-garmin-personal-api), an unofficial client. Not affiliated with Garmin.
 
-Work in progress: the sync core, the `fitvault` command-line tool and the `fitvault-mcp` server are done. Exports, backups and the menu bar app are next.
+Work in progress: the sync core, the `fitvault` command-line tool, the `fitvault-mcp` server, exports and backups are done. The menu bar app is next.
 
 ## Requirements
 
@@ -27,6 +27,8 @@ swift build -c release
 | `fitvault sync --no-backfill` | Only fetch recent days. |
 | `fitvault sync --dataset sleep --dataset weight` | Only sync some datasets. |
 | `fitvault status` | Show per-dataset progress and row counts. |
+| `fitvault export --format csv\|json\|raw\|sqlite\|fit\|summary [--from] [--to] [--out]` | Export the vault (see below). |
+| `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
 | `fitvault db path` | Print the database path. |
 
@@ -57,11 +59,30 @@ Claude Desktop, in `~/Library/Application Support/Claude/claude_desktop_config.j
 }
 ```
 
-Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `list_activities`, `activity_detail`, `sleep`, `nutrition_log`, `strength_log`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, row-capped).
+Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+
+Resources: `fitvault://schema` (tables, columns, units) and `fitvault://profile` (profile, goals, latest weight).
 
 Write tools only touch the coaching tables: `log_meal`, `log_strength`, `set_goal`, `plan_training`, `update_training`, `plan_meals`, `save_grocery_list`, `add_note` and `delete_entry`. Garmin data is never modified.
 
 Prompts: `weekly_checkin` reviews the last full week against your goals and proposes next week; `daily_log` turns a free-form description of your day into meal and lift entries.
+
+## Exports
+
+| Format | Output |
+| --- | --- |
+| `csv` | Zip with one CSV per table, plus weekly and per-day rollups |
+| `json` | One JSON document with every normalized and coaching table |
+| `raw` | Zip of the exact Garmin responses, one file per dataset and day, with an index |
+| `sqlite` | A consistent copy of the whole database (`VACUUM INTO`) |
+| `fit` | Zip of the original activity files |
+| `summary` | A short Markdown report (12 weeks and the last 14 days) to paste into any chatbot |
+
+`--from` and `--to` limit every format except `sqlite`. Files go to the `exports` folder unless `--out` is given.
+
+## Backups
+
+`fitvault backup` writes `fitvault-YYYYMMDD-HHMMSS.sqlite` with `VACUUM INTO`, checks it with `PRAGMA quick_check`, copies new activity files and `settings.json` next to it, and keeps the newest backup of each of the last 14 days plus one per week for 8 weeks. To restore, quit FitVault and copy a backup over `fitvault.sqlite`.
 
 ## Where data lives
 
