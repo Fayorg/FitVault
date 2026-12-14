@@ -4,12 +4,26 @@ A macOS menu bar app that keeps a local copy of your Garmin Connect data, expose
 
 Built on [swift-garmin-personal-api](https://github.com/Fayorg/swift-garmin-personal-api), an unofficial client. Not affiliated with Garmin.
 
-Work in progress: the sync core, the `fitvault` command-line tool, the `fitvault-mcp` server, exports and backups are done. The menu bar app is next.
+Work in progress: the sync core, the `fitvault` command-line tool, the `fitvault-mcp` server, exports, backups and a first version of the menu bar app are done. Signed releases with automatic updates are next.
 
 ## Requirements
 
 - macOS 14 or later, Swift 6
 - A Garmin Connect Personal API key
+
+## Menu bar app
+
+FitVault lives in the menu bar and has no Dock icon. On first launch it asks for your API key and how much history to download, then:
+
+- syncs in the background (every 3 hours by default, after waking from sleep, and when the network comes back);
+- shows your 7-day weight trend, last night's sleep, HRV status, resting heart rate and what you logged eating today;
+- makes a verified backup once a day;
+- exports any date range from the Export window;
+- connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it;
+- installs the bundled `fitvault` command-line tool to `~/.local/bin`;
+- reminds you before the API key expires and notifies you when syncing keeps failing.
+
+The app and the command-line tool share the same vault. If both try to sync at once, the second one waits for the next run.
 
 ## Command-line tool
 
@@ -115,6 +129,22 @@ swift test
 ```
 
 Tests use synthetic data only.
+
+The app is an Xcode project generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+brew install xcodegen
+cd App && xcodegen generate
+open FitVault.xcodeproj
+```
+
+Builds are ad-hoc signed by default. To sign with your own team, create `App/Config/Signing.local.xcconfig` (it is ignored by git):
+
+```
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = YOURTEAMID
+```
 
 ## License
 
