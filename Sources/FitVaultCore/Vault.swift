@@ -75,7 +75,7 @@ public struct Vault: Sendable {
 
     public func makeConnectWebClient(settings: Settings) -> ConnectWebClient {
         var configuration = ConnectWebConfiguration()
-        configuration.minRequestInterval = max(settings.connectWebRequestInterval, 0.5)
+        configuration.minRequestInterval = settings.connectWebPace
         return ConnectWebClient(store: connectWebStore, configuration: configuration, transport: connectWebTransport)
     }
 

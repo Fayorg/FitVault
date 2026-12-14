@@ -91,7 +91,12 @@ struct ArchiveRestoreTests {
         #expect(progress.restored == 10)
         #expect(progress.waiting == 0)
         #expect(progress.remaining == (CalendarDate(Self.start)!...CalendarDate("2026-09-19")!).dayCount)
-        #expect(progress.daysLeft(perDay: 5) == (progress.remaining + 4) / 5)
+        let now = vault.clock.current
+        let nextDay = try #require(progress.nextRequestAt(perDay: 5, now: now))
+        let finish = try #require(progress.estimatedFinish(perDay: 5, now: now))
+        #expect(progress.requestsUsed(now: now) == 5)
+        #expect(abs(nextDay.timeIntervalSince(now) - 86_400) < 1)
+        #expect(abs(finish.timeIntervalSince(now) - 86_400 * Double(1 + (progress.remaining - 1) / 5)) < 1)
     }
 
     @Test("Garmin's daily limit pauses restore requests for a day")

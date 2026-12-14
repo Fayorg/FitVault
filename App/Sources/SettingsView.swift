@@ -208,6 +208,7 @@ extension DataSettings {
 
 struct ConnectWebSettings: View {
     @Environment(AppModel.self) private var model
+    @State private var now = Date()
 
     var body: some View {
         Form {
@@ -289,6 +290,29 @@ struct ConnectWebSettings: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if let pace = model.connectWebPace(now: now) {
+                Section("Pace and limits") {
+                    ForEach(pace.throttles.filter(\.isGarmin), id: \.reason) { throttle in
+                        throttleBanner(throttle)
+                    }
+                    if pace.throttle(.rateLimited) == nil {
+                        LabeledContent("Garmin rate limit", value: "Not limited")
+                    }
+                    LabeledContent("Request pace", value: PaceText.requestPace(pace.requestInterval))
+                    if model.syncing, let eta = model.connectWebETA {
+                        LabeledContent("Current download", value: "About \(PaceText.countdown(eta)) left")
+                    }
+                    if let restore = pace.restore {
+                        LabeledContent("Restores, last 24 hours", value: restoreQuota(pace))
+                        LabeledContent("Archived days", value: PaceText.archived(restore))
+                        LabeledContent("Estimated finish", value: PaceText.finish(pace, restore: restore, now: now))
+                    }
+                    Text("Garmin doesn't publish its limits. When it answers \u{201C}too many requests\u{201D}, FitVault pauses Connect web for a few hours and your other Garmin data keeps syncing. Estimates assume FitVault keeps running and syncing every \(model.settings.syncIntervalHours) hours.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Section("About Connect web") {
                 Text("Connect web is the interface Garmin's own apps use. It isn't an official API: Garmin can change or block it at any time, and its terms may not allow this kind of use. FitVault uses it only for data the Personal API doesn't offer (for now, 15-minute steps), makes about one request per second, and never signs in on its own.")
                     .fixedSize(horizontal: false, vertical: true)
@@ -302,30 +326,46 @@ struct ConnectWebSettings: View {
         .task {
             await model.refreshConnectWeb()
         }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                now = Date()
+            }
+        }
     }
 
     var hasSession: Bool {
         model.connectWeb?.hasSession ?? false
     }
 
+    func throttleBanner(_ throttle: ConnectWebThrottle) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(throttle.reason == .rateLimited ? "Garmin is rate-limiting FitVault" : "Garmin's restore limit is reached")
+                    .fontWeight(.semibold)
+                Text(throttle.reason == .rateLimited
+                    ? "Connect web resumes \(PaceText.resumes(throttle.until, now: now)). Your other Garmin data keeps syncing."
+                    : "Restores resume \(PaceText.resumes(throttle.until, now: now)). New 15-minute steps keep downloading.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } icon: {
+            Image(systemName: "hourglass")
+                .foregroundStyle(.orange)
+        }
+    }
+
+    func restoreQuota(_ pace: ConnectWebPace) -> String {
+        let used = "\(pace.restoresUsed) of \(pace.restoresPerDay) used"
+        guard pace.throttle(.restoresRefused) == nil, let quota = pace.throttle(.restoreQuotaUsed) else {
+            return used
+        }
+        return "\(used), more from \(PaceText.clock(quota.until, now: now))"
+    }
+
     var restoreText: String {
-        let perDay = model.settings.connectWebRestoresPerDay
-        let intro = "Garmin archives 15-minute data after a few months. FitVault asks Garmin to restore \(perDay) archived days a day and downloads them as soon as Garmin has them."
-        guard model.settings.connectWebRestoreArchived, let progress = model.restoreProgress else {
-            return intro
-        }
-        var parts = ["\(progress.restored) restored", "\(progress.waiting) waiting", "\(progress.remaining) to go"]
-        if progress.unavailable > 0 {
-            parts.append("\(progress.unavailable) not available")
-        }
-        var text = intro + " " + parts.joined(separator: ", ") + "."
-        if progress.remaining > 0 {
-            text += " About \(progress.daysLeft(perDay: perDay)) days left."
-        }
-        if let until = progress.pausedUntil {
-            text += " Garmin's daily limit was reached; FitVault continues after \(until.formatted(date: .omitted, time: .shortened))."
-        }
-        return text
+        "Garmin archives 15-minute data after a few months. FitVault asks Garmin to restore \(model.settings.connectWebRestoresPerDay) archived days a day and downloads them as soon as Garmin has them."
     }
 
     var statusText: String {
@@ -340,7 +380,7 @@ struct ConnectWebSettings: View {
         case .signInRequired:
             return "Sign-in needed"
         case .coolingDown(let until):
-            return "Paused until \(until.formatted(date: .omitted, time: .shortened)) (Garmin asked to slow down)"
+            return "Paused by Garmin until \(PaceText.clock(until, now: now))"
         case .signedIn:
             return state.enabled ? "On" : "Signed in, off"
         }

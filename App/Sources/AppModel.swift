@@ -45,7 +45,9 @@ final class AppModel {
     var connectWebMessage: String?
     var connectWebError: String?
     var restoreProgress: RestoreProgress?
+    var connectWebETA: TimeInterval?
 
+    private var downloadEstimate: DownloadEstimate?
     private var syncTask: Task<Void, Never>?
     private var signInTask: Task<Void, Never>?
     private var schedulerTask: Task<Void, Never>?
@@ -100,9 +102,6 @@ final class AppModel {
         }
         keySource = await APIKeyResolver().resolvedSource()
         await refresh()
-        if settings.connectWebEnabled {
-            await refreshConnectWeb()
-        }
         observeSystem()
         schedulerTask = Task {
             while !Task.isCancelled {
@@ -218,6 +217,12 @@ final class AppModel {
             progress = mode == .backfill ? "Downloading your history…" : "Syncing…"
         case .datasetStarted(let dataset):
             progress = syncMode == .backfill ? "Downloading history: \(dataset.title)" : "Syncing \(dataset.title)…"
+            connectWebETA = nil
+            downloadEstimate = nil
+            if syncMode == .backfill, dataset.source == .connectWeb, let start = settings.historyStart,
+               let floor = status?.states[Dataset.dailySummaries.rawValue]?.dataFloor {
+                downloadEstimate = DownloadEstimate(target: max(start, floor), secondsPerDay: settings.connectWebPace)
+            }
         case .progress(let dataset, let detail):
             guard syncMode == .backfill else {
                 break
@@ -225,6 +230,9 @@ final class AppModel {
             if dataset == .activities {
                 progress = "Downloading history: \(detail)"
             } else if let day = CalendarDate(String(detail.prefix(10))) {
+                if dataset.source == .connectWeb {
+                    connectWebETA = downloadEstimate?.secondsLeft(after: day, now: Date())
+                }
                 if let start = status?.dataStart, day < start {
                     progress = "Downloading history: \(dataset.title), checking older dates"
                 } else {
@@ -264,6 +272,7 @@ final class AppModel {
         syncing = false
         progress = nil
         syncTask = nil
+        clearDownloadEstimate()
         lastSyncAt = report.finishedAt
         let failures = report.failures.filter { $0.key.source == .personalAPI }
         let webFailures = report.failures.filter { $0.key.source == .connectWeb }
@@ -280,18 +289,21 @@ final class AppModel {
             consecutiveFailures = 0
         }
         connectWebError = report.sourceErrors[.connectWeb] ?? webFailures.values.sorted().first
-        if settings.connectWebEnabled {
-            await refreshConnectWeb()
-            checkConnectWeb()
-        }
         await refresh()
+        checkConnectWeb()
         await backupIfDue()
+    }
+
+    private func clearDownloadEstimate() {
+        connectWebETA = nil
+        downloadEstimate = nil
     }
 
     private func finish(message: String, failed: Bool) async {
         syncing = false
         progress = nil
         syncTask = nil
+        clearDownloadEstimate()
         lastOutcome = message
         if failed {
             lastSyncAt = Date()
@@ -344,6 +356,9 @@ final class AppModel {
             lastError = "Could not read the vault: \(error.localizedDescription)"
         }
         lastBackupAt = backupManager()?.latest?.createdAt
+        if settings.connectWebEnabled {
+            await refreshConnectWeb()
+        }
     }
 
     func backupManager() -> BackupManager? {
@@ -393,10 +408,17 @@ final class AppModel {
     }
 
     func refreshConnectWeb() async {
-        connectWeb = await ConnectWebAccount(vault: vault).state(settings: settings)
         if let database, let start = settings.historyStart {
             restoreProgress = try? await database.writer.read { try ArchiveRestore.progress($0, start: start, today: .today()) }
         }
+        connectWeb = await ConnectWebAccount(vault: vault).state(settings: settings)
+    }
+
+    func connectWebPace(now: Date) -> ConnectWebPace? {
+        guard settings.connectWebEnabled else {
+            return nil
+        }
+        return ConnectWebPace(state: connectWeb, progress: restoreProgress, settings: settings, now: now)
     }
 
     func setRestoreArchived(_ enabled: Bool) {

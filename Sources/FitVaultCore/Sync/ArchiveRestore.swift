@@ -35,12 +35,33 @@ public struct RestoreProgress: Sendable, Equatable {
     public var remaining: Int
     public var unavailable: Int
     public var pausedUntil: Date?
+    public var recentRequests: [Date] = []
 
-    public func daysLeft(perDay: Int) -> Int {
-        guard remaining > 0 else {
-            return 0
+    func requests(within now: Date) -> [Date] {
+        recentRequests.filter { $0.addingTimeInterval(ArchiveRestore.window) > now }.sorted()
+    }
+
+    public func requestsUsed(now: Date) -> Int {
+        requests(within: now).count
+    }
+
+    public func nextRequestAt(perDay: Int, now: Date) -> Date? {
+        let recent = requests(within: now)
+        guard perDay > 0, recent.count >= perDay else {
+            return nil
         }
-        return (remaining + max(perDay, 1) - 1) / max(perDay, 1)
+        return recent[recent.count - perDay].addingTimeInterval(ArchiveRestore.window)
+    }
+
+    public func estimatedFinish(perDay: Int, now: Date, notBefore: Date? = nil) -> Date? {
+        guard remaining > 0, perDay > 0 else {
+            return nil
+        }
+        let start = [now, pausedUntil, notBefore].compactMap { $0 }.max() ?? now
+        let taken = requests(within: now).suffix(perDay).map { max($0.addingTimeInterval(ArchiveRestore.window), start) }
+        let slots = (Array(repeating: start, count: perDay - taken.count) + taken).sorted()
+        let last = remaining - 1
+        return slots[last % perDay].addingTimeInterval(ArchiveRestore.window * Double(last / perDay))
     }
 }
 
@@ -50,6 +71,7 @@ public enum ArchiveRestore {
     static let giveUpAfter: TimeInterval = 2 * 86_400
     static let maxAttempts = 3
     static let deniedPause: TimeInterval = 86_400
+    static let window: TimeInterval = 86_400
 
     static func candidates(_ db: Database, start: CalendarDate, today: CalendarDate, now: Date, limit: Int?) throws -> [CalendarDate] {
         var sql = """
@@ -75,7 +97,7 @@ public enum ArchiveRestore {
         try Int.fetchOne(
             db,
             sql: "SELECT COUNT(*) FROM connect_web_restore WHERE requested_at > ?",
-            arguments: [Timestamp.iso(now.addingTimeInterval(-deniedPause))]
+            arguments: [Timestamp.iso(now.addingTimeInterval(-window))]
         ) ?? 0
     }
 
@@ -103,7 +125,12 @@ public enum ArchiveRestore {
             waiting: counts["requested"] ?? 0,
             remaining: try candidates(db, start: start, today: today, now: now.addingTimeInterval(deniedPause), limit: nil).count,
             unavailable: counts["unavailable"] ?? 0,
-            pausedUntil: try pausedUntil(db, now: now)
+            pausedUntil: try pausedUntil(db, now: now),
+            recentRequests: try String.fetchAll(
+                db,
+                sql: "SELECT requested_at FROM connect_web_restore WHERE requested_at > ? ORDER BY requested_at",
+                arguments: [Timestamp.iso(now.addingTimeInterval(-window))]
+            ).compactMap(Timestamp.parse)
         )
     }
 

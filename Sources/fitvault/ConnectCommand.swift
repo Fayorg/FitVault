@@ -66,7 +66,9 @@ struct ConnectCommand: AsyncParsableCommand {
             for line in ConnectText.lines(state, showAccount: showAccount) {
                 print(line)
             }
-            print(ConnectText.restoreLine(settings: settings, progress: account.restoreProgress(settings: settings)))
+            for line in ConnectText.paceLines(state: state, settings: settings, progress: account.restoreProgress(settings: settings)) {
+                print(line)
+            }
         }
     }
 
@@ -87,7 +89,9 @@ struct ConnectCommand: AsyncParsableCommand {
             }
             let vault = options.vault
             try ConnectWebAccount(vault: vault).setRestoreArchived(state == "on")
-            print(ConnectText.restoreLine(settings: try vault.loadSettings(), progress: nil))
+            for line in ConnectText.paceLines(state: nil, settings: try vault.loadSettings(), progress: nil) {
+                print(line)
+            }
         }
     }
 
@@ -175,24 +179,44 @@ enum ConnectText {
         }
     }
 
-    static func restoreLine(settings: Settings, progress: RestoreProgress?) -> String {
+    static func paceLines(state: ConnectWebState?, settings: Settings, progress: RestoreProgress?, now: Date = Date()) -> [String] {
+        let pace = ConnectWebPace(state: state, progress: progress, settings: settings, now: now)
+        var lines = ["Request pace: \(requestPace(pace.requestInterval))"]
         guard settings.connectWebRestoreArchived else {
-            return "Restoring archived days: off ('fitvault connect restore on' to turn it on)"
+            lines.append("Restoring archived days: off ('fitvault connect restore on' to turn it on)")
+            return lines
         }
-        guard let progress else {
-            return "Restoring archived days: on, \(settings.connectWebRestoresPerDay) a day"
+        guard let restore = pace.restore else {
+            lines.append("Restoring archived days: on, \(settings.connectWebRestoresPerDay) a day")
+            return lines
         }
-        var line = "Archived days: \(progress.restored) restored, \(progress.waiting) waiting, \(progress.remaining) to go"
-        if progress.remaining > 0 {
-            line += " (about \(progress.daysLeft(perDay: settings.connectWebRestoresPerDay)) days at \(settings.connectWebRestoresPerDay) a day)"
+        var line = "Archived days: \(restore.restored) restored, \(restore.waiting) waiting, \(restore.remaining) to go"
+        if restore.unavailable > 0 {
+            line += ", \(restore.unavailable) not available"
         }
-        if progress.unavailable > 0 {
-            line += ", \(progress.unavailable) not available"
+        if let finish = pace.restoreFinish {
+            line += " (done around \(day(finish)))"
         }
-        if let until = progress.pausedUntil {
-            line += ". Garmin's daily limit was reached; requests resume after \(date(until))"
+        lines.append(line)
+        var quota = "Restores in the last 24 hours: \(pace.restoresUsed) of \(pace.restoresPerDay)"
+        if let refused = pace.throttle(.restoresRefused) {
+            quota += ". Garmin's daily limit was reached; requests resume after \(date(refused.until))"
+        } else if let used = pace.throttle(.restoreQuotaUsed) {
+            quota += ", next after \(date(used.until))"
         }
-        return line
+        lines.append(quota)
+        return lines
+    }
+
+    static func requestPace(_ interval: TimeInterval) -> String {
+        interval == 1 ? "1 request per second" : "1 request every \(interval.formatted(.number.precision(.fractionLength(0...1)))) seconds"
+    }
+
+    static func day(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
     }
 
     static func restoreSummary(_ summary: RestoreSummary) -> String? {

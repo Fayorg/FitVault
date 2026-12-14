@@ -108,6 +108,10 @@ public struct Settings: Codable, Sendable, Hashable {
         connectWebRestoresPerDay = try container.decodeIfPresent(Int.self, forKey: .connectWebRestoresPerDay) ?? defaults.connectWebRestoresPerDay
     }
 
+    public var connectWebPace: TimeInterval {
+        max(connectWebRequestInterval, 0.5)
+    }
+
     public func isSourceEnabled(_ source: DataSourceKind) -> Bool {
         switch source {
         case .personalAPI:
