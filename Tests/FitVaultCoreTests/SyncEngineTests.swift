@@ -210,6 +210,21 @@ struct SyncEngineTests {
         #expect(zone == "Europe/Zurich")
     }
 
+    @Test("Once the history is complete, syncs are incremental even with reference data selected")
+    func modeAfterBackfill() async throws {
+        let vault = try TestVault()
+        let source = MockSource { request in
+            guard let range = request.pathRange else {
+                return .json(["measurementSystem": "metric"])
+            }
+            return .json(.array(range.days.map { ["calendarDate": .string($0.description), "totalSteps": 1234] }))
+        }
+        let first = try await vault.engine(source, historyStart: "2026-11-01").run(SyncOptions(datasets: [.profile, .steps]))
+        #expect(first.mode == .backfill)
+        let second = try await vault.engine(source, historyStart: "2026-11-01").run(SyncOptions(datasets: [.profile, .steps]))
+        #expect(second.mode == .incremental)
+    }
+
     @Test("Placeholder Body Battery reports with null values are not counted as data")
     func bodyBatteryPlaceholders() async throws {
         let vault = try TestVault()

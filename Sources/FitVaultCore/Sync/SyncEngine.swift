@@ -109,7 +109,7 @@ public final class SyncEngine: Sendable {
         let lock = try SyncLock(url: paths.syncLock)
         defer { withExtendedLifetime(lock) {} }
         let states = try await database.writer.read { try SyncState.all($0) }
-        let pending = datasets.contains { states[$0.rawValue]?.backfillDone != true }
+        let pending = datasets.contains { $0.kind != .reference && states[$0.rawValue]?.backfillDone != true }
         let mode: SyncMode = options.backfill && pending ? .backfill : .incremental
         let counting = CountingSource(base: source)
         var report = SyncReport(mode: mode, startedAt: clock(), finishedAt: clock(), requests: 0, records: 0, failures: [:], aborted: nil)
