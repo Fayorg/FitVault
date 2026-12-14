@@ -16,10 +16,33 @@ struct DatabaseTests {
             "raw_payload", "activity_file", "sync_state", "sync_run", "daily_summary", "sleep", "hrv", "weight",
             "vo2max", "heart_rate_daily", "activity", "exercise_set", "workout_step", "nutrition_daily", "food_log",
             "weight_goal", "profile", "goal", "training_plan", "meal_plan", "grocery_list", "note", "meal_log",
-            "strength_log", "v_weight_daily", "v_nutrition_daily", "v_week",
+            "strength_log", "steps_interval", "connect_web_restore", "v_weight_daily", "v_nutrition_daily", "v_week",
         ] {
             #expect(names.contains(name), "missing \(name)")
         }
+    }
+
+    @Test("The 15-minute steps migration upgrades an existing vault")
+    func stepsIntervalMigration() throws {
+        let queue = try DatabaseQueue()
+        try Migrations.migrator.migrate(queue, upTo: "v1-schema")
+        try queue.write { db in
+            try db.execute(sql: "INSERT INTO daily_summary (date, steps) VALUES ('2026-12-13', 12345)")
+        }
+        #expect(try queue.read { try !$0.tableExists("steps_interval") })
+        try Migrations.migrator.migrate(queue)
+        let (exists, key, indexes, steps) = try queue.read { db in
+            (
+                try db.tableExists("steps_interval"),
+                try db.primaryKey("steps_interval").columns,
+                try db.indexes(on: "steps_interval").map(\.name),
+                try Int.fetchOne(db, sql: "SELECT steps FROM daily_summary WHERE date = '2026-12-13'")
+            )
+        }
+        #expect(exists)
+        #expect(key == ["date", "start_gmt"])
+        #expect(indexes.contains("steps_interval_start_gmt"))
+        #expect(steps == 12345)
     }
 
     @Test("Raw payloads are deduplicated by content hash")

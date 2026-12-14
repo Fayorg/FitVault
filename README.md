@@ -1,6 +1,6 @@
 # FitVault
 
-A macOS menu bar app that keeps a local copy of your Garmin Connect data, exposes it to Claude through a local MCP server, and exports it to CSV, JSON or SQLite. Nothing is exposed to the internet.
+A macOS menu bar app that keeps a local copy of your Garmin Connect data, exposes it to AI apps on your Mac (Claude, Codex, Gemini CLI and others) through a local MCP server, and exports it to CSV, JSON or SQLite. Nothing is exposed to the internet.
 
 Built on [swift-garmin-personal-api](https://github.com/Fayorg/swift-garmin-personal-api), an unofficial client. Not affiliated with Garmin.
 
@@ -20,9 +20,10 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth, and more live metrics from a paired Garmin watch (see below);
 - makes a verified backup once a day;
 - exports any date range from the Export window;
-- connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it;
+- connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (also in the menu as Connect AI apps…), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
-- reminds you before the API key expires and notifies you when syncing keeps failing.
+- reminds you before the API key expires and notifies you when syncing keeps failing;
+- optionally signs in to Garmin Connect web for 15-minute steps (Settings > Connect web, unofficial, see below).
 
 The app and the command-line tool share the same vault. If both try to sync at once, the second one waits for the next run.
 
@@ -64,44 +65,66 @@ swift build -c release
 | `fitvault sync --dataset sleep --dataset weight` | Only sync some datasets. |
 | `fitvault status` | Show where your data starts, per-dataset progress and row counts. |
 | `fitvault export --format csv\|json\|raw\|sqlite\|fit\|summary [--from] [--to] [--out]` | Export the vault (see below). |
+| `fitvault fit <id> [--section laps] [--max-points 300] [--from 600] [--to 1200] [--field heart_rate] [--gps]` | Decode an activity's original FIT file and print what `activity_fit` returns. `--messages` prints every decoded message instead. |
+| `fitvault fit --check-all` | Decode every stored activity file and print counts only: files that failed, checksum mismatches and messages by type. |
 | `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
+| `fitvault connect login\|status\|test\|restore\|logout` | Optional Garmin Connect web sign-in (unofficial, see below). |
+| `fitvault ai [list\|add\|remove\|show] [<app>]` | Connect FitVault to AI apps (see below). |
 | `fitvault db path` | Print the database path. |
 
 The API key is read from, in order: `--key-file`, `GARMIN_PERSONAL_API_KEY`, the Keychain (`fitvault key set`), then `~/.config/garmin/connect-personal-api-key`.
 
-## Claude integration (MCP)
+## AI apps (MCP)
 
-`fitvault-mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io) server that talks to Claude over stdio. It does not open a network port. When Claude calls a tool, the result becomes part of your conversation and is sent to Anthropic like anything else you type.
+`fitvault-mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io) server. AI apps on your Mac start it themselves and talk to it over stdio; it does not open a network port. When an app calls a tool, the result becomes part of your conversation and is sent to that app's provider (Anthropic, OpenAI, Google, xAI…) like anything else you type.
 
-```sh
-swift build -c release
-cp .build/release/fitvault-mcp ~/.local/bin/
-```
-
-Claude Code:
+Connect an app in one click from Settings > AI apps in the menu bar app, or from a terminal:
 
 ```sh
-claude mcp add --scope user fitvault -- ~/.local/bin/fitvault-mcp
+fitvault ai                 # list apps and whether they are connected
+fitvault ai add codex       # connect one
+fitvault ai remove codex    # disconnect it
+fitvault ai show zed        # print the config to add it by hand
 ```
 
-Claude Desktop, in `~/Library/Application Support/Claude/claude_desktop_config.json`:
+| App | `fitvault ai add` | What FitVault changes |
+| --- | --- | --- |
+| Claude Desktop | `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Claude Code | `claude-code` | Runs `claude mcp add --scope user` |
+| Codex (in the ChatGPT desktop app, or the CLI) | `codex` | Runs `codex mcp add` (the copy inside ChatGPT.app works), which writes `~/.codex/config.toml` |
+| Gemini CLI | `gemini` | `~/.gemini/settings.json` |
+| Antigravity (CLI and IDE) | `antigravity` | `~/.gemini/config/mcp_config.json` |
+| Grok CLI | `grok` | Runs `grok mcp add` |
+| VS Code (GitHub Copilot) | `vscode` | Opens VS Code's own install prompt |
+| Cursor | `cursor` | `~/.cursor/mcp.json` |
+| Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` |
+| LM Studio | `lm-studio` | Opens LM Studio's own install prompt |
+| Zed | `zed` | Nothing: `fitvault ai show zed` prints the config to paste |
+
+Config files are backed up next to the original (`*.bak-fitvault-YYYYMMDD-HHMMSS`) before they change, other servers and settings are kept, and a file that isn't plain JSON is never rewritten. Apps are pointed at `fitvault-mcp` inside FitVault.app, so updates cover them. `fitvault ai show other` prints a config for any other app that can run a local MCP server:
 
 ```json
 {
   "mcpServers": {
-    "fitvault": { "command": "/Users/you/.local/bin/fitvault-mcp" }
+    "fitvault": { "command": "/Applications/FitVault.app/Contents/MacOS/fitvault-mcp" }
   }
 }
 ```
 
-Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+Apps whose chats run in the cloud (claude.ai, chatgpt.com, regular chats in the ChatGPT desktop app, the Gemini app) can only reach MCP servers on the internet, so they can't use FitVault. In the ChatGPT desktop app, use a Codex chat. The `summary` export is a short report you can paste into them instead.
+
+Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `activity_fit`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `weekly_checkin`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+
+`activity_fit` decodes the activity's original FIT file from the `activities` folder: session totals, laps, strength sets with rest and heart rate per set, splits, swim lengths, time in zones, events, devices, the workout followed and a downsampled time series with full-resolution statistics. It never calls Garmin. The answer is kept under about 60 KB by lowering the number of points. Ask for a window (`from_s`, `to_s`) or a few `fields` to get more detail.
+
+GPS positions are not shared with AI apps unless you turn on "Share GPS locations with AI apps" in Settings > AI apps. While it is off, `activity_fit` leaves positions out, `run_sql` sees activity JSON in `raw_payload` without start and end coordinates, and queries that name the `main` schema or `sqlite_dbpage` are refused. The normalized tables have no coordinates.
 
 Resources: `fitvault://schema` (tables, columns, units) and `fitvault://profile` (profile, goals, latest weight).
 
 Write tools only touch the coaching tables: `log_meal`, `log_strength`, `set_goal`, `plan_training`, `update_training`, `plan_meals`, `save_grocery_list`, `add_note` and `delete_entry`. Garmin data is never modified.
 
-Prompts: `weekly_checkin` reviews the last full week against your goals and proposes next week; `daily_log` turns a free-form description of your day into meal and lift entries.
+Prompts: `weekly_checkin` reviews the last full week against your goals and proposes next week; `daily_log` turns a free-form description of your day into meal and lift entries. Apps that don't show MCP prompts, such as Codex, get the same check-in steps from the `weekly_checkin` tool.
 
 ## Exports
 
@@ -125,7 +148,7 @@ Prompts: `weekly_checkin` reviews the last full week against your goals and prop
 Everything is stored in `~/Library/Application Support/FitVault` (override with `--home` or `FITVAULT_HOME`):
 
 - `fitvault.sqlite`: the vault (SQLite, WAL mode)
-- `activities/<id>.zip`: original FIT files
+- `activities/<id>.zip`: original FIT files, decoded on demand by `activity_fit` and `fitvault fit`
 - `settings.json`, `token.json` (access token cache, mode 0600), `sync.lock`
 
 The database has three layers:
@@ -144,6 +167,20 @@ The database has three layers:
 - Activities are paged 500 at a time. New or changed activities also get their details, workout steps and original FIT file.
 - One failing dataset does not stop the others. Authentication and rate-limit errors stop the run.
 - A lock file makes sure only one sync runs at a time.
+
+## Garmin Connect web (optional, unofficial)
+
+Some data isn't available through the Personal API. FitVault can fetch it through Garmin Connect web, the interface Garmin's own apps use. For now this is only 15-minute steps. It is off by default, and the Personal API stays the source for everything else.
+
+This interface is not a public API. Garmin can change or block it at any time, and its terms may not allow automated access. FitVault identifies itself the way Garmin's mobile app does, as other open-source Garmin clients do. Turn it on only if you accept that.
+
+- **Sign in** with `fitvault connect login` or Settings > Connect web. Garmin's sign-in page opens in your browser, including any two-factor step, then hands a one-time ticket to a listener on `127.0.0.1`. FitVault never sees your password. It keeps only the session tokens, in the Keychain item "FitVault Garmin Connect web session".
+- **Session**: the access token renews itself. The sign-in lasts 30 days and is extended each time the access token renews, about once a day while FitVault syncs. If Garmin ends it, the app asks you to sign in again; FitVault never signs in on its own.
+- **Data**: the `steps_interval` table holds one row per 15-minute bucket, with GMT and local start and end times and Garmin's activity level. `date` is the local day; summing `steps` by `date` matches `daily_summary.steps`. Garmin uses one UTC offset per day, so around daylight saving changes two days can share an hour of buckets; the key is `(date, start_gmt)`. The original JSON is in `raw_payload` under `stepsIntraday`.
+- **History**: the first download makes one request per day back to where your daily summaries start, at one request per second (about 16 minutes for two and a half years). Garmin archives 15-minute data after a few months, and archived days come back empty; they are kept as raw JSON without rows.
+- **Restoring archived days**: while this is on (the default; `fitvault connect restore on|off` or Settings > Connect web), each sync asks Garmin to restore a few archived days, newest first, and downloads them a few seconds later (or on a later sync if Garmin needs longer). Only days at least 30 days old whose daily summary has steps are requested. Garmin limits how many restores it accepts per day, so FitVault asks for at most 20 in 24 hours (`connectWebRestoresPerDay` in `settings.json`) and pauses for a day if Garmin says the limit is reached. Restoring two and a half years takes about a month. `fitvault connect status` and Settings > Connect web show the progress, the restores used in the last 24 hours and an estimated finish date, and the `connect_web_restore` table tracks each day.
+- **Failures stay contained**: if Connect web fails, needs a new sign-in or is rate-limited (FitVault then pauses it for 6 hours), only its datasets are skipped. The Personal API keeps syncing. The menu and Settings > Connect web show when Garmin is throttling FitVault and when it resumes, and during a download the menu shows the time left.
+- `fitvault connect status [--show-account]` shows the sign-in state, `fitvault connect test [--date YYYY-MM-DD]` fetches one day and compares it with the daily summary without writing anything, and `fitvault connect logout` removes the Keychain item and turns Connect web off. Synced data stays.
 
 ## Development
 

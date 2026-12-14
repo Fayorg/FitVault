@@ -1,4 +1,5 @@
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
 
@@ -76,11 +77,33 @@ public final class SyncEngine: Sendable {
     public let database: AppDatabase
     public let paths: Paths
     public let settings: Settings
-    let source: any GarminDataSource
+    let sources: [DataSourceKind: any GarminDataSource]
+    let unavailable: [DataSourceKind: String]
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
+    let restoreSettle: TimeInterval
 
     public init(
+        database: AppDatabase,
+        sources: [DataSourceKind: any GarminDataSource],
+        unavailable: [DataSourceKind: String] = [:],
+        paths: Paths,
+        settings: Settings,
+        timeZone: TimeZone = .current,
+        clock: @escaping @Sendable () -> Date = { Date() },
+        restoreSettle: TimeInterval = 10
+    ) {
+        self.restoreSettle = restoreSettle
+        self.database = database
+        self.sources = sources
+        self.unavailable = unavailable
+        self.paths = paths
+        self.settings = settings
+        self.timeZone = timeZone
+        self.clock = clock
+    }
+
+    public convenience init(
         database: AppDatabase,
         source: any GarminDataSource,
         paths: Paths,
@@ -88,12 +111,7 @@ public final class SyncEngine: Sendable {
         timeZone: TimeZone = .current,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
-        self.database = database
-        self.source = source
-        self.paths = paths
-        self.settings = settings
-        self.timeZone = timeZone
-        self.clock = clock
+        self.init(database: database, sources: [.personalAPI: source], paths: paths, settings: settings, timeZone: timeZone, clock: clock)
     }
 
     public func run(_ options: SyncOptions = SyncOptions(), onEvent: @escaping @Sendable (SyncEvent) -> Void = { _ in }) async throws -> SyncReport {
@@ -109,16 +127,23 @@ public final class SyncEngine: Sendable {
         let lock = try SyncLock(url: paths.syncLock)
         defer { withExtendedLifetime(lock) {} }
         let states = try await database.writer.read { try SyncState.all($0) }
-        let pending = datasets.contains { $0.kind != .reference && states[$0.rawValue]?.backfillDone != true }
+        let pending = datasets.contains { sources[$0.source] != nil && $0.kind != .reference && states[$0.rawValue]?.backfillDone != true }
         let mode: SyncMode = options.backfill && pending ? .backfill : .incremental
-        let counting = CountingSource(base: source)
+        let counters = sources.mapValues { CountingSource(base: $0) }
         var report = SyncReport(mode: mode, startedAt: clock(), finishedAt: clock(), requests: 0, records: 0, failures: [:], aborted: nil)
+        var stopped: [DataSourceKind: String] = [:]
         onEvent(.started(mode: mode, datasets: datasets))
 
         for dataset in datasets {
             if Task.isCancelled {
                 report.aborted = "Cancelled"
                 break
+            }
+            guard let counting = counters[dataset.source], stopped[dataset.source] == nil else {
+                let reason = stopped[dataset.source] ?? unavailable[dataset.source] ?? "\(dataset.source.title) is not set up."
+                report.skipped[dataset] = reason
+                onEvent(.datasetSkipped(dataset, reason: reason))
+                continue
             }
             onEvent(.datasetStarted(dataset))
             let before = counting.counter.current
@@ -141,13 +166,34 @@ public final class SyncEngine: Sendable {
                 report.failures[dataset] = message
                 onEvent(.datasetFailed(dataset, message: message))
                 if Self.isFatal(error) {
-                    report.aborted = message
-                    break
+                    stopped[dataset.source] = message
+                    if dataset.source == .personalAPI {
+                        report.aborted = message
+                    } else {
+                        report.sourceErrors[dataset.source] = message
+                    }
                 }
             }
         }
 
-        report.requests = counting.counter.current
+        if datasets.contains(.stepsIntraday), settings.connectWebRestoreArchived, report.aborted != "Cancelled", !Task.isCancelled,
+           stopped[.connectWeb] == nil, let counting = counters[.connectWeb], let restorer = sources[.connectWeb] as? any ArchiveRestoring {
+            do {
+                report.restore = try await restoreArchived(source: counting, restorer: restorer, start: historyStart, onEvent: onEvent)
+            } catch is CancellationError {
+                report.aborted = "Cancelled"
+            } catch {
+                let message = describe(error)
+                if Self.isFatal(error) {
+                    report.sourceErrors[.connectWeb] = message
+                } else {
+                    report.restore = RestoreSummary(problem: message)
+                }
+                onEvent(.warning(.stepsIntraday, message: "Restoring archived days: \(message)"))
+            }
+        }
+
+        report.requests = counters.values.reduce(0) { $0 + $1.counter.current }
         report.finishedAt = clock()
         let finished = report
         try? await database.writer.write { db in
@@ -171,6 +217,9 @@ public final class SyncEngine: Sendable {
     }
 
     static func isFatal(_ error: any Error) -> Bool {
+        if error is ConnectWebError {
+            return true
+        }
         guard let error = error as? GarminAPIError else {
             return false
         }
@@ -432,13 +481,19 @@ public final class SyncEngine: Sendable {
             return ChunkOutcome()
         }
         let json = try? JSONValue(data: raw.data)
+        let meaningful = json.map(handler.isMeaningful) ?? false
         let records = try await database.writer.write { db -> Int in
+            if handler.keepsEarlierData, !meaningful,
+               let stored = try Data.fetchOne(db, sql: "SELECT body FROM raw_payload WHERE dataset = ? AND key = ?", arguments: [dataset.rawValue, day.description]),
+               let earlier = try? JSONValue(data: stored), handler.isMeaningful(earlier) {
+                return 0
+            }
             try db.storeRaw(dataset: dataset.rawValue, key: day.description, date: day.description, status: raw.status, body: raw.data, fetchedAt: raw.fetchedAt)
             guard let json else { return 0 }
             return try handler.normalize(db, day, json)
         }
         var outcome = ChunkOutcome(records: records)
-        if let json, handler.isMeaningful(json) {
+        if meaningful {
             outcome.dates = [day]
         }
         return outcome

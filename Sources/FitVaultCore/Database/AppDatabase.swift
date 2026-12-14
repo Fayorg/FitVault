@@ -20,11 +20,12 @@ public final class AppDatabase: Sendable {
         return try AppDatabase(pool)
     }
 
-    public static func openReadOnly(at url: URL) throws -> any DatabaseReader {
+    public static func openReadOnly(at url: URL, prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
         var configuration = Configuration()
         configuration.readonly = true
         configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
+            try prepare?(db)
             try db.execute(sql: "PRAGMA query_only = ON")
         }
         return try DatabasePool(path: url.path, configuration: configuration)
@@ -44,6 +45,15 @@ public enum Timestamp {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.string(from: date)
+    }
+
+    public static func parse(_ text: String?) -> Date? {
+        guard let text else {
+            return nil
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
     }
 
     public static func gmt(epochMilliseconds: Int?) -> String? {

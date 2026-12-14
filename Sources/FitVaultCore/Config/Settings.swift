@@ -48,6 +48,11 @@ public struct Settings: Codable, Sendable, Hashable {
     public var backupDailyRetention: Int
     public var backupWeeklyRetention: Int
     public var apiKeyExpiry: CalendarDate?
+    public var shareLocationWithAI: Bool
+    public var connectWebEnabled: Bool
+    public var connectWebRequestInterval: Double
+    public var connectWebRestoreArchived: Bool
+    public var connectWebRestoresPerDay: Int
     public var watchConnection: Bool
     public var watchIdentifier: String?
     public var watchName: String?
@@ -64,6 +69,11 @@ public struct Settings: Codable, Sendable, Hashable {
         backupDailyRetention: Int = 14,
         backupWeeklyRetention: Int = 8,
         apiKeyExpiry: CalendarDate? = nil,
+        shareLocationWithAI: Bool = false,
+        connectWebEnabled: Bool = false,
+        connectWebRequestInterval: Double = 1,
+        connectWebRestoreArchived: Bool = true,
+        connectWebRestoresPerDay: Int = 20,
         watchConnection: Bool = false,
         watchIdentifier: String? = nil,
         watchName: String? = nil,
@@ -79,6 +89,11 @@ public struct Settings: Codable, Sendable, Hashable {
         self.backupDailyRetention = backupDailyRetention
         self.backupWeeklyRetention = backupWeeklyRetention
         self.apiKeyExpiry = apiKeyExpiry
+        self.shareLocationWithAI = shareLocationWithAI
+        self.connectWebEnabled = connectWebEnabled
+        self.connectWebRequestInterval = connectWebRequestInterval
+        self.connectWebRestoreArchived = connectWebRestoreArchived
+        self.connectWebRestoresPerDay = connectWebRestoresPerDay
         self.watchConnection = watchConnection
         self.watchIdentifier = watchIdentifier
         self.watchName = watchName
@@ -98,14 +113,32 @@ public struct Settings: Codable, Sendable, Hashable {
         backupDailyRetention = try container.decodeIfPresent(Int.self, forKey: .backupDailyRetention) ?? defaults.backupDailyRetention
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
+        shareLocationWithAI = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithAI) ?? defaults.shareLocationWithAI
+        connectWebEnabled = try container.decodeIfPresent(Bool.self, forKey: .connectWebEnabled) ?? defaults.connectWebEnabled
+        connectWebRequestInterval = try container.decodeIfPresent(Double.self, forKey: .connectWebRequestInterval) ?? defaults.connectWebRequestInterval
+        connectWebRestoreArchived = try container.decodeIfPresent(Bool.self, forKey: .connectWebRestoreArchived) ?? defaults.connectWebRestoreArchived
+        connectWebRestoresPerDay = try container.decodeIfPresent(Int.self, forKey: .connectWebRestoresPerDay) ?? defaults.connectWebRestoresPerDay
         watchConnection = try container.decodeIfPresent(Bool.self, forKey: .watchConnection) ?? defaults.watchConnection
         watchIdentifier = try container.decodeIfPresent(String.self, forKey: .watchIdentifier)
         watchName = try container.decodeIfPresent(String.self, forKey: .watchName)
         watchPairing = try container.decodeIfPresent(Bool.self, forKey: .watchPairing) ?? defaults.watchPairing
     }
 
+    public var connectWebPace: TimeInterval {
+        max(connectWebRequestInterval, 0.5)
+    }
+
+    public func isSourceEnabled(_ source: DataSourceKind) -> Bool {
+        switch source {
+        case .personalAPI:
+            return true
+        case .connectWeb:
+            return connectWebEnabled
+        }
+    }
+
     public func isEnabled(_ dataset: Dataset) -> Bool {
-        datasetOverrides[dataset.rawValue] ?? dataset.enabledByDefault
+        isSourceEnabled(dataset.source) && (datasetOverrides[dataset.rawValue] ?? dataset.enabledByDefault)
     }
 
     public mutating func setHistory(_ choice: HistoryChoice, customStart: CalendarDate? = nil, today: CalendarDate = .today()) {

@@ -62,6 +62,47 @@ struct VaultToolsTests {
         #expect(ToolCatalog.writeTools.allSatisfy { $0.annotations.readOnlyHint == false })
     }
 
+    @Test("Schemas only use the JSON Schema subset that Gemini and OpenAI clients accept")
+    func portableSchemas() {
+        let keywords: Set<String> = ["type", "description", "enum", "items", "properties", "required"]
+        let types: Set<String> = ["object", "string", "integer", "number", "boolean", "array"]
+        func check(_ schema: Value, _ path: String) {
+            guard let object = schema.objectValue else {
+                Issue.record("\(path) is not an object")
+                return
+            }
+            for key in object.keys where !keywords.contains(key) {
+                Issue.record("\(path) uses '\(key)'")
+            }
+            guard let type = object["type"]?.stringValue, types.contains(type) else {
+                Issue.record("\(path) has no supported type")
+                return
+            }
+            if object["enum"] != nil {
+                #expect(type == "string", "\(path) has an enum on a \(type)")
+            }
+            if type == "array" {
+                guard let items = object["items"] else {
+                    Issue.record("\(path) is an array without items")
+                    return
+                }
+                check(items, path + "[]")
+            }
+            if type == "object" {
+                let properties = object["properties"]?.objectValue ?? [:]
+                for (name, property) in properties {
+                    check(property, path + "." + name)
+                }
+                for name in object["required"]?.arrayValue ?? [] {
+                    #expect(properties[name.stringValue ?? ""] != nil, "\(path) requires a missing property")
+                }
+            }
+        }
+        for tool in ToolCatalog.all {
+            check(tool.inputSchema, tool.name)
+        }
+    }
+
     @Test("Daily metrics return one row per day with weights and averages")
     func dailyMetrics() async throws {
         let harness = try Harness()
@@ -215,6 +256,30 @@ struct VaultToolsTests {
         #expect(rows(weeks.json).map { $0["week_start"] as? String } == ["2026-12-07", "2026-12-14"])
     }
 
+    @Test("15-minute steps are described, covered and summed per day")
+    func stepsInterval() async throws {
+        let harness = try Harness()
+        try await harness.database.writer.write { db in
+            let start = CalendarDate("2026-12-13")!.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(-3600)
+            for index in 0..<96 {
+                let from = start.addingTimeInterval(TimeInterval(index * 900))
+                try db.execute(
+                    sql: "INSERT INTO steps_interval (date, start_gmt, end_gmt, start_local, end_local, steps) VALUES ('2026-12-13', ?, ?, ?, ?, ?)",
+                    arguments: [Timestamp.iso(from), Timestamp.iso(from.addingTimeInterval(900)), "local-\(index)", "local-\(index + 1)", index < 4 ? 100 : 0]
+                )
+            }
+        }
+        let schema = try await harness.call("describe_schema")
+        let object = schema.json as? [String: Any]
+        #expect((object?["objects"] as? [String: Any])?["steps_interval"] != nil)
+        #expect((object?["notes"] as? [String: Any])?["steps_interval"] != nil)
+        let overview = try await harness.call("vault_overview")
+        let coverage = ((overview.json as? [String: Any])?["coverage"] as? [String: Any])?["steps_interval"] as? [String: Any]
+        #expect(coverage?["rows"] as? Int == 96)
+        let sums = try await harness.call("run_sql", ["sql": "SELECT date, SUM(steps) AS steps FROM steps_interval GROUP BY date"])
+        #expect(rows(sums.json).first?["steps"] as? Int == 400)
+    }
+
     @Test("Slow queries are stopped by the timeout")
     func sqlTimeout() async throws {
         let harness = try Harness(sqlTimeout: 0.3)
@@ -255,5 +320,21 @@ struct VaultToolsTests {
         #expect(throws: (any Error).self) {
             try Prompts.get("daily_log", arguments: [:], today: today)
         }
+    }
+
+    @Test("The weekly check-in is also a tool, for apps that don't show prompts")
+    func checkinTool() async throws {
+        let harness = try Harness()
+        let result = try await harness.call("weekly_checkin")
+        #expect(!result.isError)
+        let object = try #require(result.json as? [String: Any])
+        #expect(object["week_start"] as? String == "2026-12-07")
+        #expect(object["week_end"] as? String == "2026-12-13")
+        let instructions = try #require(object["instructions"] as? String)
+        #expect(instructions.contains("2026-12-07 to 2026-12-13"))
+        #expect(instructions.contains("coaching_context"))
+        let explicit = try await harness.call("weekly_checkin", ["week_start": "today"])
+        #expect((explicit.json as? [String: Any])?["week_start"] as? String == "2026-12-14")
+        #expect(try await harness.call("weekly_checkin", ["week_start": "soon"]).isError)
     }
 }

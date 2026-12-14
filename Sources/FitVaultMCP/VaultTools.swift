@@ -10,25 +10,43 @@ public struct VaultTools: Sendable {
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
     let sqlTimeout: TimeInterval
+    let activities: URL?
+    let settings: @Sendable () -> Settings
+    let locationSharing: LocationSharing
 
     public init(
         reader: any DatabaseReader,
         writer: any DatabaseWriter,
         timeZone: TimeZone = .current,
         sqlTimeout: TimeInterval = 5,
+        activities: URL? = nil,
+        locationSharing: LocationSharing = LocationSharing(),
+        settings: @escaping @Sendable () -> Settings = { Settings() },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.reader = reader
         self.writer = writer
         self.timeZone = timeZone
         self.sqlTimeout = sqlTimeout
+        self.activities = activities
+        self.locationSharing = locationSharing
+        self.settings = settings
         self.clock = clock
     }
 
     public static func open(vault: Vault) throws -> VaultTools {
         let database = try vault.openDatabase()
-        let reader = try vault.openReadOnlyDatabase()
-        return VaultTools(reader: reader, writer: database.writer)
+        let sharing = LocationSharing()
+        let reader = try vault.openReadOnlyDatabase { db in
+            try LocationPrivacy.install(db, sharing: sharing)
+        }
+        return VaultTools(
+            reader: reader,
+            writer: database.writer,
+            activities: vault.paths.activities,
+            locationSharing: sharing,
+            settings: { (try? vault.loadSettings()) ?? Settings() }
+        )
     }
 
     public var today: CalendarDate {
@@ -44,6 +62,7 @@ public struct VaultTools: Sendable {
     }
 
     public func call(_ name: String, arguments: [String: Value]?) async -> CallTool.Result {
+        locationSharing.isOn = settings().shareLocationWithAI
         do {
             let value = try await dispatch(name, Arguments(arguments))
             return CallTool.Result(content: [.text(text: Output.json(value), annotations: nil, _meta: nil)], isError: false)
@@ -64,12 +83,14 @@ public struct VaultTools: Sendable {
         case "weight_trend": return try await weightTrend(arguments)
         case "list_activities": return try await listActivities(arguments)
         case "activity_detail": return try await activityDetail(arguments)
+        case "activity_fit": return try await activityFIT(arguments)
         case "sleep": return try await sleep(arguments)
         case "recovery": return try await recovery(arguments)
         case "training_plan": return try await trainingPlan(arguments)
         case "nutrition_log": return try await nutritionLog(arguments)
         case "strength_log": return try await strengthLog(arguments)
         case "coaching_context": return try await coachingContext()
+        case "weekly_checkin": return try weeklyCheckin(arguments)
         case "describe_schema": return try await describeSchema()
         case "run_sql": return try await runSQL(arguments)
         case "log_meal": return try await logMeal(arguments)
@@ -112,6 +133,15 @@ public struct VaultTools: Sendable {
             }
             return value
         }
+    }
+
+    func weeklyCheckin(_ arguments: Arguments) throws -> Value {
+        let start = try Prompts.weekStart(try arguments.date("week_start", today: today)?.description, today: today)
+        return .object([
+            "week_start": .string(start.description),
+            "week_end": .string(start.adding(days: 6).description),
+            "instructions": .string(Prompts.weeklyCheckin(start: start)),
+        ])
     }
 
     public func resource(_ uri: String) async throws -> String {

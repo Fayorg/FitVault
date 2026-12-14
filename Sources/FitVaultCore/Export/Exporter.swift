@@ -130,6 +130,7 @@ public struct Exporter: Sendable {
         ("sleep", "SELECT * FROM sleep WHERE date BETWEEN :from AND :to ORDER BY date"),
         ("hrv", "SELECT * FROM hrv WHERE date BETWEEN :from AND :to ORDER BY date"),
         ("heart_rate_daily", "SELECT * FROM heart_rate_daily WHERE date BETWEEN :from AND :to ORDER BY date"),
+        ("steps_interval", "SELECT * FROM steps_interval WHERE date BETWEEN :from AND :to ORDER BY date, start_gmt"),
         ("weight", "SELECT * FROM weight WHERE date BETWEEN :from AND :to ORDER BY ts_gmt"),
         ("vo2max", "SELECT * FROM vo2max WHERE date BETWEEN :from AND :to ORDER BY date, sport"),
         ("activity", "SELECT * FROM activity WHERE date BETWEEN :from AND :to ORDER BY start_local"),

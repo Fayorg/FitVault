@@ -10,8 +10,41 @@ enum Migrations {
             try db.execute(sql: coachSchema)
             try db.execute(sql: views)
         }
+        migrator.registerMigration("v2-steps-interval") { db in
+            try db.execute(sql: stepsIntervalSchema)
+        }
+        migrator.registerMigration("v3-connect-web-restore") { db in
+            try db.execute(sql: restoreSchema)
+        }
         return migrator
     }
+
+    static let restoreSchema = """
+    CREATE TABLE connect_web_restore (
+        date TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        requested_at TEXT,
+        checked_at TEXT,
+        garmin_status TEXT
+    );
+    """
+
+    static let stepsIntervalSchema = """
+    CREATE TABLE steps_interval (
+        date TEXT NOT NULL,
+        start_gmt TEXT NOT NULL,
+        end_gmt TEXT NOT NULL,
+        start_local TEXT NOT NULL,
+        end_local TEXT NOT NULL,
+        steps INTEGER NOT NULL,
+        pushes INTEGER,
+        activity_level TEXT,
+        activity_level_constant INTEGER,
+        PRIMARY KEY (date, start_gmt)
+    );
+    CREATE INDEX steps_interval_start_gmt ON steps_interval(start_gmt);
+    """
 
     static let rawSchema = """
     CREATE TABLE raw_payload (

@@ -253,6 +253,63 @@ enum Normalize {
         return 1 + index
     }
 
+    static func hasSteps(_ json: JSONValue) -> Bool {
+        (json.arrayValue ?? []).contains { ($0.number("steps") ?? 0) > 0 || ($0.number("pushes") ?? 0) > 0 }
+    }
+
+    static func stepsIntraday(_ db: Database, _ date: CalendarDate, _ json: JSONValue) throws -> Int {
+        try db.execute(sql: "DELETE FROM steps_interval WHERE date = ?", arguments: [date.description])
+        guard hasSteps(json) else {
+            return 0
+        }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(identifier: "UTC")
+        parser.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let buckets: [StepsBucket] = (json.arrayValue ?? []).compactMap { entry in
+            guard let start = Timestamp.garminLocal(entry.string("startGMT")).flatMap(parser.date(from:)) else {
+                return nil
+            }
+            let end = Timestamp.garminLocal(entry.string("endGMT")).flatMap(parser.date(from:)).flatMap { $0 > start ? $0 : nil }
+            return StepsBucket(
+                start: start,
+                end: end ?? start.addingTimeInterval(900),
+                steps: Int((entry.number("steps") ?? 0).rounded()),
+                pushes: entry.number("pushes").map { Int($0.rounded()) },
+                level: entry.string("primaryActivityLevel"),
+                constant: entry["activityLevelConstant"]?.boolValue
+            )
+        }
+        guard let first = buckets.map(\.start).min(), let last = buckets.map(\.end).max() else {
+            return 0
+        }
+        let zone = try String.fetchOne(db, sql: "SELECT value FROM profile WHERE key = 'time_zone'").flatMap(TimeZone.init(identifier:))
+        let offset = localOffset(for: date, first: first, last: last, zone: zone)
+        for bucket in buckets {
+            let seconds = TimeInterval(offset(bucket.start))
+            try db.upsert("steps_interval", [
+                ("date", date.description),
+                ("start_gmt", Timestamp.iso(bucket.start)),
+                ("end_gmt", Timestamp.iso(bucket.end)),
+                ("start_local", parser.string(from: bucket.start.addingTimeInterval(seconds))),
+                ("end_local", parser.string(from: bucket.end.addingTimeInterval(seconds))),
+                ("steps", bucket.steps),
+                ("pushes", bucket.pushes),
+                ("activity_level", bucket.level),
+                ("activity_level_constant", bucket.constant.map { $0 ? 1 : 0 }),
+            ], conflict: ["date", "start_gmt"])
+        }
+        return buckets.count
+    }
+
+    static func localOffset(for date: CalendarDate, first: Date, last: Date, zone: TimeZone?) -> (Date) -> Int {
+        let dayOffset = Int(date.startOfDay(in: TimeZone(identifier: "UTC")!).timeIntervalSince(first).rounded())
+        if let zone, zone.secondsFromGMT(for: first) == dayOffset || zone.secondsFromGMT(for: last.addingTimeInterval(-1)) == dayOffset {
+            return { zone.secondsFromGMT(for: $0) }
+        }
+        return { _ in dayOffset }
+    }
+
     static func profile(_ db: Database, _ json: JSONValue, now: Date) throws -> Int {
         guard let settings = decodeModel(UserSettingsDTO.self, from: json) else {
             return 0
@@ -385,4 +442,13 @@ enum Normalize {
         }
         return count
     }
+}
+
+struct StepsBucket {
+    let start: Date
+    let end: Date
+    let steps: Int
+    let pushes: Int?
+    let level: String?
+    let constant: Bool?
 }

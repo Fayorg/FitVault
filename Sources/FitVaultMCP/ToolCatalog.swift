@@ -1,3 +1,4 @@
+import FitVaultCore
 import MCP
 
 enum ToolCatalog {
@@ -6,6 +7,8 @@ enum ToolCatalog {
     static let read = Tool.Annotations(readOnlyHint: true, openWorldHint: false)
     static let write = Tool.Annotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false)
     static let edit = Tool.Annotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false)
+
+    static let fitSections = ActivityFITOptions.Section.allCases.map(\.rawValue)
 
     static let from = Schema.date("First day, inclusive")
     static let to = Schema.date("Last day, inclusive (default today)")
@@ -59,8 +62,22 @@ enum ToolCatalog {
         Tool(
             name: "activity_detail",
             title: "Activity detail",
-            description: "Everything about one activity: summary, exercise sets recorded by the watch, workout steps, and manual strength log entries linked to it.",
+            description: "Everything about one activity: summary, exercise sets recorded by the watch, workout steps, and manual strength log entries linked to it. Call activity_fit for laps, per-set heart rate and the time series.",
             inputSchema: Schema.object(["id": Schema.integer("Activity id")], required: ["id"]),
+            annotations: read
+        ),
+        Tool(
+            name: "activity_fit",
+            title: "Activity file (FIT)",
+            description: "Everything the watch recorded for one activity, decoded from its original FIT file: session totals, laps, strength sets with reps, weight, rest and heart rate per set, splits, swim lengths, dive summaries, time in heart-rate zones, events, devices, the workout followed, and a downsampled time series (heart rate, speed, cadence, power, altitude, depth, temperature) with full-resolution min/mean/max. It is what the watch recorded: edits made later in Garmin Connect (sets, distance, trimming) show only in activity_detail. GPS positions are left out unless the user shares locations in FitVault Settings. Find ids with list_activities.",
+            inputSchema: Schema.object([
+                "id": Schema.integer("Activity id"),
+                "sections": Schema.list(of: Schema.choice(fitSections, "Section"), "Sections to return (default: all)"),
+                "max_points": Schema.integer("Time-series points (default 150, at most 2000, 0 leaves the series out)"),
+                "from_s": Schema.number("Start of the time-series window, in seconds since the start"),
+                "to_s": Schema.number("End of the time-series window, in seconds since the start"),
+                "fields": Schema.list(of: Schema.string("Field"), "Time-series fields to return, e.g. heart_rate, speed_mps, altitude_m (default: all)"),
+            ], required: ["id"]),
             annotations: read
         ),
         Tool(
@@ -107,6 +124,13 @@ enum ToolCatalog {
             title: "Coaching context",
             description: "Active goals, the training plan from 7 days ago to 14 days ahead, the meal plan for the next 7 days, the latest grocery list, recent notes and the latest weight.",
             inputSchema: Schema.object([:]),
+            annotations: read
+        ),
+        Tool(
+            name: "weekly_checkin",
+            title: "Weekly check-in steps",
+            description: "Step-by-step instructions for the user's weekly check-in: what to review from the past week and how to plan the next one. Call this first when the user asks for a weekly check-in or review, then follow the steps.",
+            inputSchema: Schema.object(["week_start": Schema.date("Monday of the week to review (default: the last full week)")]),
             annotations: read
         ),
         Tool(

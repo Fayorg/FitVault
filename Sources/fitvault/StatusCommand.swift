@@ -34,12 +34,19 @@ struct StatusCommand: AsyncParsableCommand {
         if let run = status.lastRun {
             print("Last run: \(run.startedAt) \(run.mode), \(run.requests) requests, \(run.records) records, \(run.outcome ?? "running")")
         }
+        if settings.connectWebEnabled {
+            let state = await ConnectWebAccount(vault: vault).state(settings: settings)
+            print("Garmin Connect web (unofficial): \(ConnectText.summary(state))")
+        } else {
+            print("Garmin Connect web (unofficial): off")
+        }
         print("")
         print(pad("Dataset", 22) + pad("Data from", 12) + pad("Up to", 12) + pad("History", 10) + "Last error")
         for dataset in Dataset.allCases {
             let enabled = settings.isEnabled(dataset)
             guard let state = status.states[dataset.rawValue] else {
-                print(pad(dataset.rawValue, 22) + (enabled ? "never synced" : "disabled"))
+                let off = dataset.source == .connectWeb && !settings.connectWebEnabled ? "off (Connect web)" : "disabled"
+                print(pad(dataset.rawValue, 22) + (enabled ? "never synced" : off))
                 continue
             }
             let history = dataset.kind == .reference ? "-" : (state.backfillDone ? "done" : "pending")

@@ -8,6 +8,8 @@ public enum FitVaultServer {
     Start with vault_overview to see today's date and which data exists. Units: kg, kcal, meters, seconds unless a column says _h or _min. Dates are local YYYY-MM-DD.
     Read tools never change anything. Write tools only touch coaching tables (goals, training and meal plans, grocery lists, notes, meal and strength logs); Garmin data is read-only. Bodyweight and height are logged by the user in Garmin Connect and arrive with the next sync.
     Use run_sql with describe_schema for anything the other tools don't cover.
+    For laps, sets, splits and second-by-second data of one activity, call activity_fit.
+    For a weekly check-in, call weekly_checkin first and follow its steps.
     """
 
     public static let resources = [

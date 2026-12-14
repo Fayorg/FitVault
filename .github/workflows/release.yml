@@ -20,8 +20,9 @@ jobs:
       - name: Version
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          if ! grep -q "public static let version = \"$VERSION\"" Sources/FitVaultCore/Vault.swift; then
-            echo "Tag $GITHUB_REF_NAME does not match Vault.version" >&2
+          CODE_VERSION="$(sed -n 's/.*public static let version = "\(.*\)".*/\1/p' Sources/FitVaultCore/Vault.swift)"
+          if [ "$CODE_VERSION" != "$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match Vault.version ($CODE_VERSION)" >&2
             exit 1
           fi
           {
@@ -162,11 +163,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "FitVault-$VERSION.zip" "FitVault-$VERSION.zip.sha256" appcast.xml \
-            --title "FitVault $VERSION" \
-            --generate-notes \
-            --verify-tag
+          ASSETS=("FitVault-$VERSION.zip" "FitVault-$VERSION.zip.sha256" appcast.xml)
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --title "FitVault $VERSION" \
+              --generate-notes \
+              --verify-tag
+          fi
 
       - name: Clean up
         if: always()

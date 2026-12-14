@@ -80,6 +80,7 @@ public enum SyncEvent: Sendable {
     case progress(Dataset, detail: String)
     case datasetFinished(Dataset, records: Int, requests: Int)
     case datasetFailed(Dataset, message: String)
+    case datasetSkipped(Dataset, reason: String)
     case warning(Dataset, message: String)
     case finished(SyncReport)
 }
@@ -92,9 +93,12 @@ public struct SyncReport: Sendable {
     public var records: Int
     public var failures: [Dataset: String]
     public var aborted: String?
+    public var skipped: [Dataset: String] = [:]
+    public var sourceErrors: [DataSourceKind: String] = [:]
+    public var restore: RestoreSummary?
 
     public var succeeded: Bool {
-        failures.isEmpty && aborted == nil
+        failures.isEmpty && aborted == nil && sourceErrors.isEmpty
     }
 }
 
