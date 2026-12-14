@@ -43,7 +43,7 @@ struct MenuBarLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(systemName: model.menuBarSymbol)
+        label
             .task {
                 await model.start()
                 if model.needsOnboarding {
@@ -51,6 +51,21 @@ struct MenuBarLabel: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
             }
+    }
+
+    @ViewBuilder
+    var label: some View {
+        if model.watch.isConnected {
+            HStack(spacing: 3) {
+                Image(systemName: "heart.fill")
+                Text(model.watch.heartRate.map(String.init) ?? "--")
+                    .monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(model.watch.heartRate.map { "Heart rate \($0) beats per minute" } ?? "Heart rate unavailable")
+        } else {
+            Image(systemName: model.menuBarSymbol)
+        }
     }
 }
 

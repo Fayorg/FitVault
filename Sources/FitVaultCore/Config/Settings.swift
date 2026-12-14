@@ -48,6 +48,9 @@ public struct Settings: Codable, Sendable, Hashable {
     public var backupDailyRetention: Int
     public var backupWeeklyRetention: Int
     public var apiKeyExpiry: CalendarDate?
+    public var watchConnection: Bool
+    public var watchIdentifier: String?
+    public var watchName: String?
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -59,7 +62,10 @@ public struct Settings: Codable, Sendable, Hashable {
         backupFolder: String? = nil,
         backupDailyRetention: Int = 14,
         backupWeeklyRetention: Int = 8,
-        apiKeyExpiry: CalendarDate? = nil
+        apiKeyExpiry: CalendarDate? = nil,
+        watchConnection: Bool = false,
+        watchIdentifier: String? = nil,
+        watchName: String? = nil
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -71,6 +77,9 @@ public struct Settings: Codable, Sendable, Hashable {
         self.backupDailyRetention = backupDailyRetention
         self.backupWeeklyRetention = backupWeeklyRetention
         self.apiKeyExpiry = apiKeyExpiry
+        self.watchConnection = watchConnection
+        self.watchIdentifier = watchIdentifier
+        self.watchName = watchName
     }
 
     public init(from decoder: any Decoder) throws {
@@ -86,6 +95,9 @@ public struct Settings: Codable, Sendable, Hashable {
         backupDailyRetention = try container.decodeIfPresent(Int.self, forKey: .backupDailyRetention) ?? defaults.backupDailyRetention
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
+        watchConnection = try container.decodeIfPresent(Bool.self, forKey: .watchConnection) ?? defaults.watchConnection
+        watchIdentifier = try container.decodeIfPresent(String.self, forKey: .watchIdentifier)
+        watchName = try container.decodeIfPresent(String.self, forKey: .watchName)
     }
 
     public func isEnabled(_ dataset: Dataset) -> Bool {

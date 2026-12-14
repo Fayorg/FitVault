@@ -11,6 +11,8 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             DataSettings()
                 .tabItem { Label("Data", systemImage: "externaldrive") }
+            WatchSettings()
+                .tabItem { Label("Watch", systemImage: "heart.circle") }
             BackupSettings()
                 .tabItem { Label("Backups", systemImage: "clock.arrow.circlepath") }
             ClaudeSettings()
@@ -183,6 +185,100 @@ struct DataSettings: View {
             if let start = model.settings.historyStart {
                 customStart = start.startOfDay(in: .current)
             }
+        }
+    }
+}
+
+struct WatchSettings: View {
+    @Environment(AppModel.self) private var model
+
+    var watch: WatchConnection {
+        model.watch
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Connect to my watch", isOn: Binding(
+                    get: { model.settings.watchConnection },
+                    set: { value in model.update { $0.watchConnection = value } }
+                ))
+                Text("FitVault receives the heart rate your watch broadcasts over Bluetooth and shows it in the menu bar while connected. Readings stay on this Mac and aren't saved.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if model.settings.watchConnection {
+                Section("Watch") {
+                    switch watch.status {
+                    case .bluetoothOff:
+                        Text("Bluetooth is off. Turn it on in Control Center.")
+                            .foregroundStyle(.orange)
+                    case .notAllowed:
+                        HStack {
+                            Text("FitVault isn't allowed to use Bluetooth.")
+                                .foregroundStyle(.orange)
+                            Spacer()
+                            Button("Open Privacy Settings") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                    case .unsupported:
+                        Text("This Mac doesn't support Bluetooth Low Energy.")
+                            .foregroundStyle(.orange)
+                    case .unavailable:
+                        Text("The Bluetooth helper is missing from this copy of FitVault. Reinstall the app.")
+                            .foregroundStyle(.orange)
+                    default:
+                        if let name = model.settings.watchName {
+                            LabeledContent(name) {
+                                Text(statusText)
+                                    .monospacedDigit()
+                                    .foregroundStyle(watch.isConnected ? Color.green : Color.secondary)
+                            }
+                            HStack {
+                                Spacer()
+                                Button("Forget this watch") {
+                                    model.forgetWatch()
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Looking for heart rate broadcasts…")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(watch.sensors) { sensor in
+                                LabeledContent(sensor.name) {
+                                    Button("Use") {
+                                        model.useWatch(sensor)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("On the watch") {
+                    Text("Start Broadcast Heart Rate on the watch. On most Garmin watches it's under Sensors & Accessories > Wrist Heart Rate. You can also turn on heart rate broadcasting in an activity's settings so it starts with the activity.")
+                    Text("Do this each time you want live heart rate here: the watch stops broadcasting when you press STOP, and broadcasting uses more battery. FitVault remembers your watch and connects on its own whenever it sees the broadcast.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    var statusText: String {
+        switch watch.status {
+        case .connected:
+            return watch.heartRate.map { "Connected · \($0) bpm" } ?? "Connected"
+        case .connecting:
+            return "Connecting…"
+        default:
+            return "Waiting for the broadcast"
         }
     }
 }

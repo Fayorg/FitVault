@@ -24,6 +24,8 @@
 	<string>public.app-category.healthcare-fitness</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>FitVault connects to your watch's heart rate broadcast to show your live heart rate in the menu bar.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Elie Baier. GPL-3.0.</string>
 	<key>SUEnableAutomaticChecks</key>

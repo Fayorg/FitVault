@@ -17,6 +17,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 
 - syncs in the background (every 3 hours by default, after waking from sleep, and when the network comes back);
 - shows your 7-day weight trend, last night's sleep, HRV status, resting heart rate and what you logged eating today;
+- shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth (see below);
 - makes a verified backup once a day;
 - exports any date range from the Export window;
 - connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it;
@@ -24,6 +25,15 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - reminds you before the API key expires and notifies you when syncing keeps failing.
 
 The app and the command-line tool share the same vault. If both try to sync at once, the second one waits for the next run.
+
+### Live heart rate
+
+Turn on Settings > Watch > Connect to my watch, start Broadcast Heart Rate on the watch (on most Garmin watches: Sensors & Accessories > Wrist Heart Rate), then pick the watch once from the list. From then on FitVault connects by itself whenever the watch broadcasts and shows ♥ and your heart rate in place of its menu bar icon. Any Bluetooth heart rate sensor works the same way.
+
+- The watch stays connected to your phone and Garmin Connect.
+- The broadcast runs until you press STOP on the watch and uses more battery. An activity's settings can start it automatically with the activity.
+- Readings stay on your Mac and are not saved.
+- macOS doesn't deliver Bluetooth data to menu bar apps in the background, so the bundled `fitvault-watch` helper talks to the watch and passes the readings to the app. It quits when FitVault quits.
 
 ## Command-line tool
 

@@ -44,6 +44,7 @@ targets:
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.healthcare-fitness
         NSHumanReadableCopyright: Copyright © 2026 Elie Baier. GPL-3.0.
+        NSBluetoothAlwaysUsageDescription: FitVault connects to your watch's heart rate broadcast to show your live heart rate in the menu bar.
         SUFeedURL: https://github.com/Fayorg/FitVault/releases/latest/download/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
@@ -63,6 +64,8 @@ targets:
     dependencies:
       - package: FitVault
         product: FitVaultCore
+      - package: FitVault
+        product: FitVaultLive
       - package: GarminPersonalAPI
       - package: Sparkle
       - target: fitvault-mcp
@@ -71,6 +74,11 @@ targets:
         copy:
           destination: executables
       - target: fitvault-cli
+        embed: true
+        link: false
+        copy:
+          destination: executables
+      - target: fitvault-watch
         embed: true
         link: false
         copy:
@@ -106,6 +114,19 @@ targets:
         product: FitVaultCore
       - package: GarminPersonalAPI
       - package: ArgumentParser
+  fitvault-watch:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../Sources/fitvault-watch
+    settings:
+      base:
+        PRODUCT_NAME: fitvault-watch
+        PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.watch
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: FitVault
+        product: FitVaultLive
 schemes:
   FitVault:
     build:
