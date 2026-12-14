@@ -1,0 +1,134 @@
+import Foundation
+import GarminPersonalAPI
+import GRDB
+@testable import FitVaultCore
+
+struct MockRequest: Sendable, Hashable {
+    let path: String
+    let query: [String: String]
+
+    var lastComponents: [String] {
+        path.split(separator: "/").map(String.init)
+    }
+
+    var pathRange: ClosedRange<CalendarDate>? {
+        let parts = lastComponents
+        guard parts.count >= 2, let from = CalendarDate(parts[parts.count - 2]), let to = CalendarDate(parts[parts.count - 1]) else {
+            return nil
+        }
+        return from...to
+    }
+
+    var queryRange: ClosedRange<CalendarDate>? {
+        guard let from = query["startDate"].flatMap({ CalendarDate($0) }), let to = query["endDate"].flatMap({ CalendarDate($0) }) else {
+            return nil
+        }
+        return from...to
+    }
+}
+
+struct MockReply: Sendable {
+    let status: Int
+    let data: Data
+
+    static func json(_ value: JSONValue) -> MockReply {
+        MockReply(status: 200, data: (try? value.data()) ?? Data())
+    }
+
+    static let noContent = MockReply(status: 204, data: Data())
+}
+
+final class MockSource: GarminDataSource {
+    let requests = Locked<[MockRequest]>([])
+    let handler: @Sendable (MockRequest) throws -> MockReply
+
+    init(handler: @escaping @Sendable (MockRequest) throws -> MockReply) {
+        self.handler = handler
+    }
+
+    func fetch<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
+        let query = Dictionary(endpoint.query.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
+        let request = MockRequest(path: endpoint.path, query: query)
+        requests.withValue { $0.append(request) }
+        let reply = try handler(request)
+        return RawResponse(
+            url: URL(string: "https://example.invalid" + endpoint.pathAndQuery)!,
+            status: reply.status,
+            headers: [:],
+            data: reply.data,
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+    }
+
+    var recorded: [MockRequest] {
+        requests.current
+    }
+
+    func recorded(containing fragment: String) -> [MockRequest] {
+        recorded.filter { $0.path.contains(fragment) }
+    }
+}
+
+struct TestVault {
+    let paths: Paths
+    let database: AppDatabase
+    let clock: Locked<Date>
+
+    init(today: String = "2026-12-14") throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fitvault-tests-\(UUID().uuidString)", isDirectory: true)
+        paths = Paths(root: root)
+        try paths.prepare()
+        database = try AppDatabase.inMemory()
+        clock = Locked(TestVault.noon(today))
+    }
+
+    static func noon(_ day: String) -> Date {
+        let date = CalendarDate(day)!
+        return date.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(12 * 3600)
+    }
+
+    func setToday(_ day: String) {
+        clock.withValue { $0 = TestVault.noon(day) }
+    }
+
+    func engine(_ source: MockSource, historyStart: String = "2006-01-01", settings: Settings = Settings()) -> SyncEngine {
+        var settings = settings
+        settings.historyStart = CalendarDate(historyStart)
+        let clock = clock
+        return SyncEngine(
+            database: database,
+            source: source,
+            paths: paths,
+            settings: settings,
+            timeZone: TimeZone(identifier: "UTC")!,
+            clock: { clock.current }
+        )
+    }
+
+    func state(_ dataset: Dataset) async throws -> SyncState {
+        try await database.writer.read { try SyncState.load($0, dataset: dataset) }
+    }
+
+    func count(_ sql: String, _ arguments: StatementArguments = []) async throws -> Int {
+        try await database.writer.read { try Int.fetchOne($0, sql: sql, arguments: arguments) ?? 0 }
+    }
+}
+
+extension ClosedRange where Bound == CalendarDate {
+    var days: [CalendarDate] {
+        Array(lowerBound...upperBound)
+    }
+}
+
+func dailySummaryItem(_ day: CalendarDate, meaningful: Bool) -> JSONValue {
+    var item: [String: JSONValue] = [
+        "calendarDate": .string(day.description),
+        "includesWellnessData": .bool(meaningful),
+    ]
+    if meaningful {
+        item["movement"] = ["steps": ["value": 8000, "goal": 7500, "distanceInMeters": 6200]]
+        item["heartRate"] = ["restingValue": 52, "minValue": 48, "maxValue": 150]
+        item["calories"] = ["burnedTotal": 2600, "burnedActive": 600, "burnedResting": 2000]
+    }
+    return .object(item)
+}
