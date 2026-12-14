@@ -16,6 +16,7 @@ struct MenuView: View {
                 setupCard
             } else {
                 statusCard
+                watchCard
                 todayCard
             }
             Divider()
@@ -177,6 +178,41 @@ struct MenuView: View {
                 }
             }
             .font(.callout)
+        }
+    }
+
+    @ViewBuilder
+    var watchCard: some View {
+        let watch = model.watch
+        if watch.showsHeartRate || !watch.readings.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(watch.isConnected ? "Watch · live" : "Watch · every 30 s")
+                    .font(.subheadline.weight(.semibold))
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    if let bpm = watch.heartRate {
+                        row("Heart rate", value: "\(bpm) bpm" + (watch.readings[.restingHeartRate].map { ", resting \($0)" } ?? ""))
+                    }
+                    if let stress = watch.readings[.stress] {
+                        row("Stress", value: "\(stress)")
+                    }
+                    if let battery = watch.readings[.bodyBattery] {
+                        row("Body Battery", value: "\(battery)")
+                    }
+                    if let breaths = watch.readings[.respiration] {
+                        row("Respiration", value: "\(breaths) br/min")
+                    }
+                    if let steps = watch.readings[.steps] {
+                        row("Steps", value: steps.formatted() + (watch.readings[.stepGoal].map { " of \($0.formatted())" } ?? ""))
+                    }
+                    if let kcal = watch.readings[.calories] {
+                        row("Calories", value: "\(kcal.formatted()) kcal" + (watch.readings[.activeCalories].map { ", \($0.formatted()) active" } ?? ""))
+                    }
+                    if let floors = watch.readings[.floorsClimbed] {
+                        row("Floors", value: "\(floors)")
+                    }
+                }
+                .font(.callout)
+            }
         }
     }
 

@@ -46,6 +46,7 @@ final class AppModel {
     var connectWebError: String?
     var restoreProgress: RestoreProgress?
     var connectWebETA: TimeInterval?
+    let watch = WatchConnection()
 
     private var downloadEstimate: DownloadEstimate?
     private var syncTask: Task<Void, Never>?
@@ -95,6 +96,7 @@ final class AppModel {
             return
         }
         started = true
+        configureWatch()
         do {
             database = try vault.openDatabase()
         } catch {
@@ -113,6 +115,7 @@ final class AppModel {
 
     func reloadSettings() {
         settings = (try? vault.loadSettings()) ?? settings
+        configureWatch()
     }
 
     func update(_ change: (inout Settings) -> Void) {
@@ -121,8 +124,33 @@ final class AppModel {
         do {
             try vault.save(copy)
             settings = copy
+            configureWatch()
         } catch {
             lastError = "Could not save settings: \(error.localizedDescription)"
+        }
+    }
+
+    func configureWatch() {
+        watch.configure(
+            enabled: settings.watchConnection,
+            identifier: settings.watchIdentifier,
+            name: settings.watchName,
+            pairing: settings.watchPairing
+        )
+    }
+
+    func useWatch(_ sensor: WatchConnection.Sensor) {
+        update {
+            $0.watchIdentifier = sensor.id.uuidString
+            $0.watchName = sensor.name
+        }
+    }
+
+    func forgetWatch() {
+        update {
+            $0.watchIdentifier = nil
+            $0.watchName = nil
+            $0.watchPairing = false
         }
     }
 

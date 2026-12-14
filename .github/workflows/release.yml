@@ -99,7 +99,7 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$EXPORT"
           codesign --verify --deep --strict --verbose=2 "$EXPORT/FitVault.app"
-          for tool in fitvault-mcp fitvault-cli; do
+          for tool in fitvault-mcp fitvault-cli fitvault-watch; do
             codesign -dv "$EXPORT/FitVault.app/Contents/MacOS/$tool" 2>&1 | grep -q "flags=.*runtime"
           done
 

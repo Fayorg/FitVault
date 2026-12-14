@@ -53,6 +53,10 @@ public struct Settings: Codable, Sendable, Hashable {
     public var connectWebRequestInterval: Double
     public var connectWebRestoreArchived: Bool
     public var connectWebRestoresPerDay: Int
+    public var watchConnection: Bool
+    public var watchIdentifier: String?
+    public var watchName: String?
+    public var watchPairing: Bool
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -69,7 +73,11 @@ public struct Settings: Codable, Sendable, Hashable {
         connectWebEnabled: Bool = false,
         connectWebRequestInterval: Double = 1,
         connectWebRestoreArchived: Bool = true,
-        connectWebRestoresPerDay: Int = 20
+        connectWebRestoresPerDay: Int = 20,
+        watchConnection: Bool = false,
+        watchIdentifier: String? = nil,
+        watchName: String? = nil,
+        watchPairing: Bool = false
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -86,6 +94,10 @@ public struct Settings: Codable, Sendable, Hashable {
         self.connectWebRequestInterval = connectWebRequestInterval
         self.connectWebRestoreArchived = connectWebRestoreArchived
         self.connectWebRestoresPerDay = connectWebRestoresPerDay
+        self.watchConnection = watchConnection
+        self.watchIdentifier = watchIdentifier
+        self.watchName = watchName
+        self.watchPairing = watchPairing
     }
 
     public init(from decoder: any Decoder) throws {
@@ -106,6 +118,10 @@ public struct Settings: Codable, Sendable, Hashable {
         connectWebRequestInterval = try container.decodeIfPresent(Double.self, forKey: .connectWebRequestInterval) ?? defaults.connectWebRequestInterval
         connectWebRestoreArchived = try container.decodeIfPresent(Bool.self, forKey: .connectWebRestoreArchived) ?? defaults.connectWebRestoreArchived
         connectWebRestoresPerDay = try container.decodeIfPresent(Int.self, forKey: .connectWebRestoresPerDay) ?? defaults.connectWebRestoresPerDay
+        watchConnection = try container.decodeIfPresent(Bool.self, forKey: .watchConnection) ?? defaults.watchConnection
+        watchIdentifier = try container.decodeIfPresent(String.self, forKey: .watchIdentifier)
+        watchName = try container.decodeIfPresent(String.self, forKey: .watchName)
+        watchPairing = try container.decodeIfPresent(Bool.self, forKey: .watchPairing) ?? defaults.watchPairing
     }
 
     public var connectWebPace: TimeInterval {
