@@ -43,6 +43,30 @@ struct ExportBackupTests {
         return Exporter(database: vault.database, paths: vault.paths, timeZone: TimeZone(identifier: "UTC")!, clock: { clock.current })
     }
 
+    @Test("Zips leave out macOS metadata")
+    func zipWithoutMetadata() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("zip-\(UUID().uuidString)")
+        let folder = root.appendingPathComponent("export")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("a.csv")
+        try Data("x\r\n".utf8).write(to: file)
+        let value = Data("1".utf8)
+        let status = value.withUnsafeBytes { setxattr(file.path, "ch.eliebaier.fitvault.test", $0.baseAddress, value.count, 0, 0) }
+        #expect(status == 0)
+        let zip = root.appendingPathComponent("export.zip")
+        try Archive.zip(directory: folder, to: zip)
+        let listing = Process()
+        let pipe = Pipe()
+        listing.executableURL = URL(fileURLWithPath: "/usr/bin/zipinfo")
+        listing.arguments = ["-1", zip.path]
+        listing.standardOutput = pipe
+        try listing.run()
+        listing.waitUntilExit()
+        let entries = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
+        #expect(entries.sorted() == ["export/", "export/a.csv"])
+        try? FileManager.default.removeItem(at: root)
+    }
+
     @Test("CSV fields are quoted only when needed")
     func csvEscaping() {
         #expect(CSV.line(["a", "b,c", "say \"hi\"", "x\ny", ""]) == "a,\"b,c\",\"say \"\"hi\"\"\",\"x\ny\",\r\n")

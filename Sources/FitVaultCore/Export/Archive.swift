@@ -6,7 +6,7 @@ enum Archive {
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", directory.path, destination.path]
+        process.arguments = ["-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", directory.path, destination.path]
         let errors = Pipe()
         process.standardError = errors
         process.standardOutput = FileHandle.nullDevice
