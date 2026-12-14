@@ -4,7 +4,7 @@ A macOS menu bar app that keeps a local copy of your Garmin Connect data, expose
 
 Built on [swift-garmin-personal-api](https://github.com/Fayorg/swift-garmin-personal-api), an unofficial client. Not affiliated with Garmin.
 
-Work in progress: the sync core and the `fitvault` command-line tool are done. The MCP server, exports, backups and the menu bar app are next.
+Work in progress: the sync core, the `fitvault` command-line tool and the `fitvault-mcp` server are done. Exports, backups and the menu bar app are next.
 
 ## Requirements
 
@@ -31,6 +31,37 @@ swift build -c release
 | `fitvault db path` | Print the database path. |
 
 The API key is read from, in order: `--key-file`, `GARMIN_PERSONAL_API_KEY`, the Keychain (`fitvault key set`), then `~/.config/garmin/connect-personal-api-key`.
+
+## Claude integration (MCP)
+
+`fitvault-mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io) server that talks to Claude over stdio. It does not open a network port. When Claude calls a tool, the result becomes part of your conversation and is sent to Anthropic like anything else you type.
+
+```sh
+swift build -c release
+cp .build/release/fitvault-mcp ~/.local/bin/
+```
+
+Claude Code:
+
+```sh
+claude mcp add --scope user fitvault -- ~/.local/bin/fitvault-mcp
+```
+
+Claude Desktop, in `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "fitvault": { "command": "/Users/you/.local/bin/fitvault-mcp" }
+  }
+}
+```
+
+Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `list_activities`, `activity_detail`, `sleep`, `nutrition_log`, `strength_log`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, row-capped).
+
+Write tools only touch the coaching tables: `log_meal`, `log_strength`, `set_goal`, `plan_training`, `update_training`, `plan_meals`, `save_grocery_list`, `add_note` and `delete_entry`. Garmin data is never modified.
+
+Prompts: `weekly_checkin` reviews the last full week against your goals and proposes next week; `daily_log` turns a free-form description of your day into meal and lift entries.
 
 ## Where data lives
 
