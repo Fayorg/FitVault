@@ -16,3 +16,21 @@ jobs:
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test
         run: swift test
+
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+      - name: Build app
+        run: |
+          cd App && xcodegen generate && cd ..
+          xcodebuild build \
+            -project App/FitVault.xcodeproj \
+            -scheme FitVault \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath "$RUNNER_TEMP/dd"
