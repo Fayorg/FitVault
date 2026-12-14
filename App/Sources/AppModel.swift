@@ -40,8 +40,13 @@ final class AppModel {
     var status: VaultStatus?
     var updateAvailable = false
     var started = false
+    var connectWeb: ConnectWebState?
+    var connectWebSigningIn = false
+    var connectWebMessage: String?
+    var connectWebError: String?
 
     private var syncTask: Task<Void, Never>?
+    private var signInTask: Task<Void, Never>?
     private var schedulerTask: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
     private var wasOffline = false
@@ -94,6 +99,9 @@ final class AppModel {
         }
         keySource = await APIKeyResolver().resolvedSource()
         await refresh()
+        if settings.connectWebEnabled {
+            await refreshConnectWeb()
+        }
         observeSystem()
         schedulerTask = Task {
             while !Task.isCancelled {
@@ -123,7 +131,7 @@ final class AppModel {
     }
 
     func tick() async {
-        guard !needsOnboarding, !syncing else {
+        guard !needsOnboarding, !syncing, !connectWebSigningIn else {
             return
         }
         let due = nextSyncAt.map { $0 <= Date() } ?? true
@@ -133,6 +141,7 @@ final class AppModel {
         }
         await backupIfDue()
         checkKeyExpiry()
+        checkConnectWeb()
     }
 
     private func observeSystem() {
@@ -164,7 +173,7 @@ final class AppModel {
     }
 
     func sync(backfill: Bool = true) {
-        guard !syncing, let database else {
+        guard !syncing, !connectWebSigningIn, let database else {
             return
         }
         guard settings.historyStart != nil else {
@@ -255,17 +264,24 @@ final class AppModel {
         progress = nil
         syncTask = nil
         lastSyncAt = report.finishedAt
+        let failures = report.failures.filter { $0.key.source == .personalAPI }
+        let webFailures = report.failures.filter { $0.key.source == .connectWeb }
         if let aborted = report.aborted {
             lastOutcome = "Stopped"
             await recordFailure(aborted)
-        } else if !report.failures.isEmpty {
-            let names = report.failures.keys.map(\.title).sorted().joined(separator: ", ")
+        } else if !failures.isEmpty {
+            let names = failures.keys.map(\.title).sorted().joined(separator: ", ")
             lastOutcome = "Finished with errors"
             await recordFailure("Some data could not be synced: \(names).")
         } else {
             lastOutcome = "Up to date"
             lastError = nil
             consecutiveFailures = 0
+        }
+        connectWebError = report.sourceErrors[.connectWeb] ?? webFailures.values.sorted().first
+        if settings.connectWebEnabled {
+            await refreshConnectWeb()
+            checkConnectWeb()
         }
         await refresh()
         await backupIfDue()
@@ -372,6 +388,84 @@ final class AppModel {
         if remaining <= 14, !UserDefaults.standard.bool(forKey: key) {
             UserDefaults.standard.set(true, forKey: key)
             notify("Garmin API key expires soon", body: remaining <= 0 ? "Your key has expired. Create a new one and paste it in FitVault settings." : "Your key expires in \(remaining) days (\(expiry)).")
+        }
+    }
+
+    func refreshConnectWeb() async {
+        connectWeb = await ConnectWebAccount(vault: vault).state(settings: settings)
+    }
+
+    func signInConnectWeb() {
+        guard !syncing, !connectWebSigningIn else {
+            return
+        }
+        connectWebSigningIn = true
+        connectWebMessage = nil
+        connectWebError = nil
+        let account = ConnectWebAccount(vault: vault)
+        signInTask = Task {
+            do {
+                let result = try await account.signIn { url in
+                    _ = await MainActor.run { NSWorkspace.shared.open(url) }
+                }
+                reloadSettings()
+                connectWebMessage = result.accountChecked
+                    ? "Signed in. 15-minute steps download with the next sync."
+                    : "Signed in. FitVault couldn't check yet that this is the same Garmin account as your API key."
+            } catch is CancellationError {
+            } catch SyncError.alreadyRunning {
+                connectWebError = "A sync is running. Sign in again when it finishes."
+            } catch {
+                connectWebError = error.localizedDescription
+            }
+            connectWebSigningIn = false
+            signInTask = nil
+            await refreshConnectWeb()
+        }
+    }
+
+    func cancelConnectWebSignIn() {
+        signInTask?.cancel()
+    }
+
+    func signOutConnectWeb() async {
+        do {
+            try await ConnectWebAccount(vault: vault).signOut()
+            reloadSettings()
+            connectWebMessage = nil
+            connectWebError = nil
+        } catch {
+            connectWebError = error.localizedDescription
+        }
+        await refreshConnectWeb()
+    }
+
+    func setConnectWebEnabled(_ enabled: Bool) async {
+        do {
+            try await ConnectWebAccount(vault: vault).setEnabled(enabled)
+            reloadSettings()
+        } catch {
+            connectWebError = error.localizedDescription
+        }
+        await refreshConnectWeb()
+    }
+
+    func checkConnectWeb() {
+        guard settings.connectWebEnabled, let state = connectWeb else {
+            return
+        }
+        if state.session == .signInRequired {
+            let key = "connectWebSignInReminder-\(Int(state.signedInAt?.timeIntervalSince1970 ?? 0))"
+            if !UserDefaults.standard.bool(forKey: key) {
+                UserDefaults.standard.set(true, forKey: key)
+                notify("Sign in to Garmin Connect again", body: "FitVault's Connect web sign-in has ended. Sign in again in Settings › Connect web. Your other Garmin data keeps syncing.")
+            }
+        } else if state.refreshExpiresSoon(), let expiry = state.refreshTokenExpiresAt {
+            let key = "connectWebExpiryReminder-\(Int(expiry.timeIntervalSince1970 / 86_400))"
+            if !UserDefaults.standard.bool(forKey: key) {
+                UserDefaults.standard.set(true, forKey: key)
+                notify("Garmin Connect sign-in ends soon", body: "It ends \(expiry.formatted(date: .abbreviated, time: .shortened)). The next sync extends it; otherwise sign in again in Settings › Connect web.")
+            }
         }
     }
 

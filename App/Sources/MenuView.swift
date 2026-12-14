@@ -95,6 +95,12 @@ struct MenuView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if model.settings.connectWebEnabled, let error = model.connectWebError {
+                Text("Connect web: \(error)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Group {
                 if model.backingUp {
                     Text("Backing up…")

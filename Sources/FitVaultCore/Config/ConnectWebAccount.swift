@@ -153,7 +153,12 @@ public struct ConnectWebAccount: Sendable {
         let lock = try SyncLock(url: vault.paths.syncLock)
         defer { withExtendedLifetime(lock) {} }
         let signIn = BrowserSignIn(transport: vault.connectWebTransport)
-        let session = try await signIn.run(timeout: timeout, open: open)
+        let session: ConnectWebSession
+        do {
+            session = try await signIn.run(timeout: timeout, open: open)
+        } catch ConnectWebError.signInCancelled {
+            throw CancellationError()
+        }
         return try await accept(session, expectedDisplayName: vault.personalAPIDisplayName())
     }
 
