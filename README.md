@@ -40,7 +40,7 @@ swift build -c release
 | `fitvault sync` | Fetch recent days and continue the history backfill. Safe to interrupt and rerun. |
 | `fitvault sync --no-backfill` | Only fetch recent days. |
 | `fitvault sync --dataset sleep --dataset weight` | Only sync some datasets. |
-| `fitvault status` | Show per-dataset progress and row counts. |
+| `fitvault status` | Show where your data starts, per-dataset progress and row counts. |
 | `fitvault export --format csv\|json\|raw\|sqlite\|fit\|summary [--from] [--to] [--out]` | Export the vault (see below). |
 | `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
@@ -116,6 +116,8 @@ The database has three layers:
 
 - Each run re-fetches the last three days, so late uploads and edits are picked up.
 - The backfill walks backwards in the largest window each endpoint accepts and stops after a year with no data. If Garmin rejects a window, it is halved and retried. Progress is saved after every chunk.
+- With "Everything Garmin has", FitVault finds where your data starts on its own; the app and `fitvault status` show that date.
+- Intraday steps, stress, Body Battery, Pulse Ox and overnight HRV readings are kept as raw JSON. Daily totals for them are in `daily_summary`, `hrv` and `heart_rate_daily`.
 - Per-day endpoints (intraday heart rate, Pulse Ox, overnight HRV) only go back as far as your daily summaries do.
 - Activities are paged 500 at a time. New or changed activities also get their details, workout steps and original FIT file.
 - One failing dataset does not stop the others. Authentication and rate-limit errors stop the run.
