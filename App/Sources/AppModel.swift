@@ -1,0 +1,404 @@
+import AppKit
+import FitVaultCore
+import Foundation
+import GarminPersonalAPI
+import GRDB
+import Network
+import Observation
+import ServiceManagement
+import UserNotifications
+
+struct TodayCard: Equatable {
+    var weightAverage: Double?
+    var weightChange: Double?
+    var weightDate: String?
+    var sleepHours: Double?
+    var sleepScore: Int?
+    var hrvStatus: String?
+    var restingHeartRate: Int?
+    var kcalIn: Double?
+    var proteinGrams: Double?
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    let vault: Vault
+    var settings: Settings
+    var database: AppDatabase?
+    var keySource: APIKeySource?
+    var syncing = false
+    var progress: String?
+    var lastSyncAt: Date?
+    var lastOutcome: String?
+    var lastError: String?
+    var lastBackupAt: Date?
+    var backupError: String?
+    var backingUp = false
+    var today = TodayCard()
+    var status: VaultStatus?
+    var updateAvailable = false
+    var started = false
+
+    private var syncTask: Task<Void, Never>?
+    private var schedulerTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var wasOffline = false
+    private var consecutiveFailures = 0
+    private var observers: [NSObjectProtocol] = []
+
+    init(vault: Vault = Vault()) {
+        self.vault = vault
+        settings = (try? vault.loadSettings()) ?? Settings()
+    }
+
+    var needsOnboarding: Bool {
+        settings.historyStart == nil || keySource == nil
+    }
+
+    var nextSyncAt: Date? {
+        guard let lastSyncAt else {
+            return nil
+        }
+        return lastSyncAt.addingTimeInterval(TimeInterval(settings.syncIntervalHours) * 3600)
+    }
+
+    var menuBarSymbol: String {
+        if syncing {
+            return "arrow.triangle.2.circlepath"
+        }
+        if lastError != nil || backupError != nil {
+            return "exclamationmark.triangle"
+        }
+        return "heart.text.square"
+    }
+
+    var mcpExecutablePath: String? {
+        Bundle.main.url(forAuxiliaryExecutable: "fitvault-mcp")?.path
+    }
+
+    var cliExecutablePath: String? {
+        Bundle.main.url(forAuxiliaryExecutable: "fitvault-cli")?.path
+    }
+
+    func start() async {
+        guard !started else {
+            return
+        }
+        started = true
+        do {
+            database = try vault.openDatabase()
+        } catch {
+            lastError = "Could not open the vault: \(error.localizedDescription)"
+        }
+        keySource = await APIKeyResolver().resolvedSource()
+        await refresh()
+        observeSystem()
+        schedulerTask = Task {
+            while !Task.isCancelled {
+                await tick()
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+    }
+
+    func reloadSettings() {
+        settings = (try? vault.loadSettings()) ?? settings
+    }
+
+    func update(_ change: (inout Settings) -> Void) {
+        var copy = settings
+        change(&copy)
+        do {
+            try vault.save(copy)
+            settings = copy
+        } catch {
+            lastError = "Could not save settings: \(error.localizedDescription)"
+        }
+    }
+
+    func refreshKeySource() async {
+        keySource = await APIKeyResolver().resolvedSource()
+    }
+
+    func tick() async {
+        guard !needsOnboarding, !syncing else {
+            return
+        }
+        let due = nextSyncAt.map { $0 <= Date() } ?? true
+        if due {
+            sync()
+            return
+        }
+        await backupIfDue()
+        checkKeyExpiry()
+    }
+
+    private func observeSystem() {
+        let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(60))
+                await self.tick()
+            }
+        })
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                self.networkChanged(online: online)
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "ch.eliebaier.fitvault.network"))
+        pathMonitor = monitor
+    }
+
+    private func networkChanged(online: Bool) {
+        if !online {
+            wasOffline = true
+        } else if wasOffline {
+            wasOffline = false
+            Task { await tick() }
+        }
+    }
+
+    func sync(backfill: Bool = true) {
+        guard !syncing, let database else {
+            return
+        }
+        guard settings.historyStart != nil else {
+            lastError = "Choose how much history to download first."
+            return
+        }
+        let vault = vault
+        let settings = settings
+        syncing = true
+        progress = "Starting…"
+        lastError = nil
+        syncTask = Task {
+            let client = vault.makeClient(settings: settings)
+            let engine = vault.makeEngine(database: database, source: client, settings: settings)
+            let options = SyncOptions(backfill: backfill, downloadActivityFiles: settings.downloadActivityFiles)
+            do {
+                let report = try await engine.run(options) { event in
+                    Task { @MainActor in
+                        self.handle(event)
+                    }
+                }
+                await finish(report)
+            } catch is CancellationError {
+                await finish(message: "Cancelled", failed: false)
+            } catch SyncError.alreadyRunning {
+                await finish(message: "Another sync is running (probably the command-line tool). FitVault will try again in a few minutes.", failed: false)
+            } catch {
+                await finish(message: error.localizedDescription, failed: true)
+            }
+        }
+    }
+
+    func cancelSync() {
+        syncTask?.cancel()
+    }
+
+    private func handle(_ event: SyncEvent) {
+        switch event {
+        case .datasetStarted(let dataset):
+            progress = "\(dataset.title)…"
+        case .progress(let dataset, let detail):
+            progress = "\(dataset.title): \(detail)"
+        default:
+            break
+        }
+    }
+
+    private func finish(_ report: SyncReport) async {
+        syncing = false
+        progress = nil
+        syncTask = nil
+        lastSyncAt = report.finishedAt
+        if let aborted = report.aborted {
+            lastOutcome = "Stopped"
+            await recordFailure(aborted)
+        } else if !report.failures.isEmpty {
+            let names = report.failures.keys.map(\.title).sorted().joined(separator: ", ")
+            lastOutcome = "Finished with errors"
+            await recordFailure("Some data could not be synced: \(names).")
+        } else {
+            lastOutcome = "Up to date"
+            lastError = nil
+            consecutiveFailures = 0
+        }
+        await refresh()
+        await backupIfDue()
+    }
+
+    private func finish(message: String, failed: Bool) async {
+        syncing = false
+        progress = nil
+        syncTask = nil
+        lastOutcome = message
+        if failed {
+            lastSyncAt = Date()
+            await recordFailure(message)
+        }
+    }
+
+    private func recordFailure(_ message: String) async {
+        lastError = message
+        consecutiveFailures += 1
+        let lowered = message.lowercased()
+        if lowered.contains("api key") || lowered.contains("unauthorized") || lowered.contains("rejected") {
+            notify("Garmin rejected the API key", body: "Open FitVault settings to check or replace your Personal API key.")
+        } else if consecutiveFailures == 3 {
+            notify("FitVault can't sync", body: message)
+        }
+    }
+
+    func refresh() async {
+        guard let database else {
+            return
+        }
+        do {
+            let snapshot = try await database.writer.read { db -> (VaultStatus, TodayCard, String?) in
+                var card = TodayCard()
+                if let row = try Row.fetchOne(db, sql: "SELECT date, avg7_kg, delta_week_kg FROM v_weight_daily ORDER BY date DESC LIMIT 1") {
+                    card.weightDate = row["date"]
+                    card.weightAverage = row["avg7_kg"]
+                    card.weightChange = row["delta_week_kg"]
+                }
+                if let row = try Row.fetchOne(db, sql: "SELECT duration_s, score FROM sleep ORDER BY date DESC LIMIT 1") {
+                    card.sleepHours = (row["duration_s"] as Double?).map { $0 / 3600 }
+                    card.sleepScore = row["score"]
+                }
+                card.hrvStatus = try String.fetchOne(db, sql: "SELECT status FROM hrv ORDER BY date DESC LIMIT 1")
+                card.restingHeartRate = try Int.fetchOne(db, sql: "SELECT resting_hr FROM daily_summary WHERE resting_hr IS NOT NULL ORDER BY date DESC LIMIT 1")
+                if let row = try Row.fetchOne(db, sql: "SELECT kcal, protein_g FROM v_nutrition_daily WHERE date = date('now', 'localtime')") {
+                    card.kcalIn = row["kcal"]
+                    card.proteinGrams = row["protein_g"]
+                }
+                let finished = try String.fetchOne(db, sql: "SELECT finished_at FROM sync_run WHERE finished_at IS NOT NULL ORDER BY id DESC LIMIT 1")
+                return (try VaultStatus.load(db), card, finished)
+            }
+            status = snapshot.0
+            today = snapshot.1
+            if lastSyncAt == nil, let finished = snapshot.2 {
+                lastSyncAt = ISO8601DateFormatter().date(from: finished)
+            }
+        } catch {
+            lastError = "Could not read the vault: \(error.localizedDescription)"
+        }
+        lastBackupAt = backupManager()?.latest?.createdAt
+    }
+
+    func backupManager() -> BackupManager? {
+        guard let database else {
+            return nil
+        }
+        return BackupManager(database: database, paths: vault.paths, settings: settings)
+    }
+
+    func backupIfDue() async {
+        guard !backingUp, !syncing, settings.historyStart != nil else {
+            return
+        }
+        if let lastBackupAt, Date().timeIntervalSince(lastBackupAt) < 20 * 3600 {
+            return
+        }
+        await backupNow()
+    }
+
+    func backupNow() async {
+        guard let manager = backupManager(), !backingUp else {
+            return
+        }
+        backingUp = true
+        defer { backingUp = false }
+        do {
+            let result = try await manager.backup()
+            lastBackupAt = result.snapshot.createdAt
+            backupError = nil
+        } catch {
+            backupError = error.localizedDescription
+            notify("FitVault backup failed", body: error.localizedDescription)
+        }
+    }
+
+    func checkKeyExpiry() {
+        guard let expiry = settings.apiKeyExpiry else {
+            return
+        }
+        let today = CalendarDate.today()
+        let remaining = (today...max(today, expiry)).dayCount - 1
+        let key = "keyExpiryReminder-\(expiry)"
+        if remaining <= 14, !UserDefaults.standard.bool(forKey: key) {
+            UserDefaults.standard.set(true, forKey: key)
+            notify("Garmin API key expires soon", body: remaining <= 0 ? "Your key has expired. Create a new one and paste it in FitVault settings." : "Your key expires in \(remaining) days (\(expiry)).")
+        }
+    }
+
+    func notify(_ title: String, body: String) {
+        let center = UNUserNotificationCenter.current()
+        Task {
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            guard granted else {
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    func saveKey(_ key: String) async throws -> Date {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = try Keychain.read(account: Keychain.apiKeyAccount)
+        try Keychain.write(trimmed, account: Keychain.apiKeyAccount)
+        do {
+            let expiry = try await testKey()
+            await refreshKeySource()
+            return expiry
+        } catch {
+            if let previous {
+                try? Keychain.write(previous, account: Keychain.apiKeyAccount)
+            } else {
+                try? Keychain.delete(account: Keychain.apiKeyAccount)
+            }
+            await refreshKeySource()
+            throw error
+        }
+    }
+
+    func testKey() async throws -> Date {
+        let client = vault.makeClient(settings: settings)
+        let token = try await client.accessToken(forceRefresh: true)
+        return token.expiresAt
+    }
+
+    func chooseHistory(_ choice: HistoryChoice, customStart: CalendarDate?) async {
+        do {
+            settings = try await vault.applyHistory(choice, customStart: customStart)
+        } catch {
+            lastError = "Could not save the history choice: \(error.localizedDescription)"
+        }
+    }
+
+    var launchAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            do {
+                if newValue {
+                    try SMAppService.mainApp.register()
+                } else {
+                    try SMAppService.mainApp.unregister()
+                }
+            } catch {
+                lastError = "Could not change the login item: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func openDataFolder() {
+        NSWorkspace.shared.open(vault.paths.root)
+    }
+}

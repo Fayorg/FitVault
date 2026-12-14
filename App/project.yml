@@ -1,0 +1,114 @@
+name: FitVault
+options:
+  bundleIdPrefix: ch.eliebaier
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    DEAD_CODE_STRIPPING: YES
+packages:
+  FitVault:
+    path: ..
+  GarminPersonalAPI:
+    url: https://github.com/Fayorg/swift-garmin-personal-api.git
+    from: 0.1.0
+  ArgumentParser:
+    url: https://github.com/apple/swift-argument-parser.git
+    from: 1.8.2
+  MCP:
+    url: https://github.com/modelcontextprotocol/swift-sdk.git
+    from: 0.12.1
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.11.0
+targets:
+  FitVault:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: FitVault
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.healthcare-fitness
+        NSHumanReadableCopyright: Copyright © 2026 Elie Baier. GPL-3.0.
+        SUFeedURL: https://github.com/Fayorg/FitVault/releases/latest/download/appcast.xml
+        SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
+    entitlements:
+      path: FitVault.entitlements
+      properties: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault
+        PRODUCT_NAME: FitVault
+        SPARKLE_PUBLIC_KEY: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    dependencies:
+      - package: FitVault
+        product: FitVaultCore
+      - package: GarminPersonalAPI
+      - package: Sparkle
+      - target: fitvault-mcp
+        embed: true
+        link: false
+        copy:
+          destination: executables
+      - target: fitvault-cli
+        embed: true
+        link: false
+        copy:
+          destination: executables
+  fitvault-mcp:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../Sources/fitvault-mcp
+    settings:
+      base:
+        PRODUCT_NAME: fitvault-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.mcp
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: FitVault
+        product: FitVaultCore
+      - package: FitVault
+        product: FitVaultMCP
+      - package: MCP
+  fitvault-cli:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../Sources/fitvault
+    settings:
+      base:
+        PRODUCT_NAME: fitvault-cli
+        PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.cli
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: FitVault
+        product: FitVaultCore
+      - package: GarminPersonalAPI
+      - package: ArgumentParser
+schemes:
+  FitVault:
+    build:
+      targets:
+        FitVault: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -24,3 +24,5 @@ connect-personal-api-key
 /activities
 
 COACHING.local.md
+
+/App/Config/*.local.xcconfig
