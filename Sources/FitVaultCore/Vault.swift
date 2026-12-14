@@ -14,7 +14,7 @@ public struct SyncSources: Sendable {
 }
 
 public struct Vault: Sendable {
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
 
     public let paths: Paths
     public let connectWebStore: any ConnectWebSessionStore
