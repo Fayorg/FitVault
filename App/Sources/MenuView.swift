@@ -7,6 +7,7 @@ struct MenuView: View {
     @Environment(Updater.self) private var updater
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @State private var now = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -24,6 +25,12 @@ struct MenuView: View {
         .frame(width: 320)
         .task {
             await model.refresh()
+        }
+        .task {
+            while !Task.isCancelled {
+                now = Date()
+                try? await Task.sleep(for: .seconds(30))
+            }
         }
     }
 
@@ -95,6 +102,7 @@ struct MenuView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            connectWebLines
             Group {
                 if model.backingUp {
                     Text("Backing up…")
@@ -112,6 +120,37 @@ struct MenuView: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    @ViewBuilder
+    var connectWebLines: some View {
+        let pace = model.connectWebPace(now: now)
+        if model.syncing, let eta = model.connectWebETA {
+            Text("15-minute steps: about \(PaceText.countdown(eta)) left at \(PaceText.requestPace(pace?.requestInterval ?? model.settings.connectWebPace))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        if let throttle = pace?.garminThrottle {
+            Label {
+                Text(PaceText.menuLine(throttle, now: now))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "hourglass")
+            }
+            .font(.caption)
+            .foregroundStyle(.orange)
+        } else if !model.syncing, let restore = pace?.restore, restore.remaining > 0, let finish = pace?.restoreFinish {
+            Text("Archived 15-minute steps: \(restore.remaining) days to go, done around \(PaceText.dayName(finish))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if model.settings.connectWebEnabled, pace?.throttle(.rateLimited) == nil, let error = model.connectWebError {
+            Text("Connect web: \(error)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -11,6 +11,8 @@ struct SettingsView: View {
                 .tabItem { Label("General", systemImage: "gearshape") }
             DataSettings()
                 .tabItem { Label("Data", systemImage: "externaldrive") }
+            ConnectWebSettings()
+                .tabItem { Label("Connect web", systemImage: "globe") }
             BackupSettings()
                 .tabItem { Label("Backups", systemImage: "clock.arrow.circlepath") }
             ClaudeSettings()
@@ -161,11 +163,19 @@ struct DataSettings: View {
                     .foregroundStyle(.secondary)
             }
             Section("Datasets") {
-                ForEach(Dataset.allCases, id: \.self) { dataset in
-                    Toggle(dataset.title, isOn: Binding(
-                        get: { model.settings.isEnabled(dataset) },
-                        set: { value in model.update { $0.datasetOverrides[dataset.rawValue] = value } }
-                    ))
+                ForEach(Dataset.allCases.filter { $0.source == .personalAPI }, id: \.self) { dataset in
+                    toggle(dataset)
+                }
+            }
+            Section("Connect web (unofficial)") {
+                ForEach(Dataset.allCases.filter { $0.source == .connectWeb }, id: \.self) { dataset in
+                    toggle(dataset)
+                        .disabled(!model.settings.connectWebEnabled)
+                }
+                if !model.settings.connectWebEnabled {
+                    Text("Sign in on the Connect web tab to use these.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Section {
@@ -183,6 +193,207 @@ struct DataSettings: View {
             if let start = model.settings.historyStart {
                 customStart = start.startOfDay(in: .current)
             }
+        }
+    }
+}
+
+extension DataSettings {
+    func toggle(_ dataset: Dataset) -> some View {
+        Toggle(dataset.title, isOn: Binding(
+            get: { model.settings.isEnabled(dataset) },
+            set: { value in model.update { $0.datasetOverrides[dataset.rawValue] = value } }
+        ))
+    }
+}
+
+struct ConnectWebSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var now = Date()
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Unofficial. Signs in with your Garmin account in the browser, separately from the Personal API key.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Garmin Connect web") {
+                LabeledContent("Status") {
+                    Text(statusText)
+                        .foregroundStyle(statusColor)
+                }
+                if let state = model.connectWeb, state.hasSession {
+                    if let signedInAt = state.signedInAt {
+                        LabeledContent("Signed in") {
+                            Text(signedInAt.formatted(date: .abbreviated, time: .shortened))
+                        }
+                    }
+                    if let refresh = state.refreshTokenExpiresAt {
+                        LabeledContent("Sign-in valid until") {
+                            Text(refresh.formatted(date: .abbreviated, time: .shortened))
+                        }
+                    }
+                }
+                Toggle("Download Connect web data", isOn: Binding(
+                    get: { model.settings.connectWebEnabled },
+                    set: { value in Task { await model.setConnectWebEnabled(value) } }
+                ))
+                .disabled(!hasSession || model.connectWebSigningIn)
+                HStack {
+                    if model.connectWebSigningIn {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Waiting for you to sign in in the browser…")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Cancel") {
+                            model.cancelConnectWebSignIn()
+                        }
+                    } else {
+                        Button(hasSession ? "Sign in again…" : "Sign in with Garmin…") {
+                            model.signInConnectWeb()
+                        }
+                        .disabled(model.syncing)
+                        if hasSession {
+                            Button("Sign out") {
+                                Task { await model.signOutConnectWeb() }
+                            }
+                            .disabled(model.syncing)
+                        }
+                    }
+                }
+                Toggle("Restore archived days", isOn: Binding(
+                    get: { model.settings.connectWebRestoreArchived },
+                    set: { value in model.setRestoreArchived(value) }
+                ))
+                .disabled(!model.settings.connectWebEnabled)
+                Text(restoreText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.syncing, !model.connectWebSigningIn {
+                    Text("Available when the current sync finishes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let message = model.connectWebMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let error = model.connectWebError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let pace = model.connectWebPace(now: now) {
+                Section("Pace and limits") {
+                    ForEach(pace.throttles.filter(\.isGarmin), id: \.reason) { throttle in
+                        throttleBanner(throttle)
+                    }
+                    if pace.throttle(.rateLimited) == nil {
+                        LabeledContent("Garmin rate limit", value: "Not limited")
+                    }
+                    LabeledContent("Request pace", value: PaceText.requestPace(pace.requestInterval))
+                    if model.syncing, let eta = model.connectWebETA {
+                        LabeledContent("Current download", value: "About \(PaceText.countdown(eta)) left")
+                    }
+                    if let restore = pace.restore {
+                        LabeledContent("Restores, last 24 hours", value: restoreQuota(pace))
+                        LabeledContent("Archived days", value: PaceText.archived(restore))
+                        LabeledContent("Estimated finish", value: PaceText.finish(pace, restore: restore, now: now))
+                    }
+                    Text("Garmin doesn't publish its limits. When it answers \u{201C}too many requests\u{201D}, FitVault pauses Connect web for a few hours and your other Garmin data keeps syncing. Estimates assume FitVault keeps running and syncing every \(model.settings.syncIntervalHours) hours.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Section("About Connect web") {
+                Text("Connect web is the interface Garmin's own apps use. It isn't an official API: Garmin can change or block it at any time, and its terms may not allow this kind of use. FitVault uses it only for data the Personal API doesn't offer (for now, 15-minute steps), makes about one request per second, and never signs in on its own.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Your password stays with Garmin. FitVault keeps only the sign-in session, in your Keychain.")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .task {
+            await model.refreshConnectWeb()
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                now = Date()
+            }
+        }
+    }
+
+    var hasSession: Bool {
+        model.connectWeb?.hasSession ?? false
+    }
+
+    func throttleBanner(_ throttle: ConnectWebThrottle) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(throttle.reason == .rateLimited ? "Garmin is rate-limiting FitVault" : "Garmin's restore limit is reached")
+                    .fontWeight(.semibold)
+                Text(throttle.reason == .rateLimited
+                    ? "Connect web resumes \(PaceText.resumes(throttle.until, now: now)). Your other Garmin data keeps syncing."
+                    : "Restores resume \(PaceText.resumes(throttle.until, now: now)). New 15-minute steps keep downloading.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } icon: {
+            Image(systemName: "hourglass")
+                .foregroundStyle(.orange)
+        }
+    }
+
+    func restoreQuota(_ pace: ConnectWebPace) -> String {
+        let used = "\(pace.restoresUsed) of \(pace.restoresPerDay) used"
+        guard pace.throttle(.restoresRefused) == nil, let quota = pace.throttle(.restoreQuotaUsed) else {
+            return used
+        }
+        return "\(used), more from \(PaceText.clock(quota.until, now: now))"
+    }
+
+    var restoreText: String {
+        "Garmin archives 15-minute data after a few months. FitVault asks Garmin to restore \(model.settings.connectWebRestoresPerDay) archived days a day and downloads them as soon as Garmin has them."
+    }
+
+    var statusText: String {
+        guard let state = model.connectWeb else {
+            return "Checking…"
+        }
+        switch state.session {
+        case .signedOut:
+            return "Not signed in"
+        case .unreadable:
+            return "Sign-in couldn't be read"
+        case .signInRequired:
+            return "Sign-in needed"
+        case .coolingDown(let until):
+            return "Paused by Garmin until \(PaceText.clock(until, now: now))"
+        case .signedIn:
+            return state.enabled ? "On" : "Signed in, off"
+        }
+    }
+
+    var statusColor: Color {
+        switch model.connectWeb?.session {
+        case .signedIn:
+            return model.settings.connectWebEnabled ? .green : .secondary
+        case .signInRequired, .coolingDown, .unreadable:
+            return .orange
+        default:
+            return .secondary
         }
     }
 }

@@ -25,7 +25,13 @@ public enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    public static func write(_ value: String, account: String, service: String = Keychain.service) throws {
+    public static func write(
+        _ value: String,
+        account: String,
+        service: String = Keychain.service,
+        label: String = "FitVault Garmin Personal API key",
+        accessible: CFString = kSecAttrAccessibleAfterFirstUnlock
+    ) throws {
         let data = Data(value.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -37,8 +43,8 @@ public enum Keychain {
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
-            item[kSecAttrLabel as String] = "FitVault Garmin Personal API key"
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            item[kSecAttrLabel as String] = label
+            item[kSecAttrAccessible as String] = accessible
             let addStatus = SecItemAdd(item as CFDictionary, nil)
             guard addStatus == errSecSuccess else {
                 throw KeychainError(status: addStatus)

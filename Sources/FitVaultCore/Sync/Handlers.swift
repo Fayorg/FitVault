@@ -1,4 +1,5 @@
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
 
@@ -7,6 +8,12 @@ public protocol GarminDataSource: Sendable {
 }
 
 extension GarminPersonalAPIClient: GarminDataSource {
+    public func fetch<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
+        try await sendRaw(endpoint)
+    }
+}
+
+extension ConnectWebClient: GarminDataSource {
     public func fetch<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
         try await sendRaw(endpoint)
     }
@@ -23,6 +30,7 @@ struct PerDayHandler: Sendable {
     let fetch: @Sendable (any GarminDataSource, CalendarDate) async throws -> RawResponse
     let isMeaningful: @Sendable (JSONValue) -> Bool
     let normalize: @Sendable (Database, CalendarDate, JSONValue) throws -> Int
+    var keepsEarlierData = false
 }
 
 struct ReferenceHandler: Sendable {
@@ -169,6 +177,13 @@ enum Handlers {
                 fetch: { try await $0.fetch(.menstrualCycleSummary(on: $1)) },
                 isMeaningful: { !$0.isEmptyPayload },
                 normalize: { _, _, _ in 0 }
+            )
+        case .stepsIntraday:
+            return PerDayHandler(
+                fetch: { try await $0.fetch(ConnectWebEndpoints.dailySummaryChart(on: $1)) },
+                isMeaningful: Normalize.hasSteps,
+                normalize: Normalize.stepsIntraday,
+                keepsEarlierData: true
             )
         default:
             return nil

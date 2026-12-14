@@ -20,8 +20,15 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "GarminConnectWeb",
+            dependencies: [
+                .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
+            ]
+        ),
+        .target(
             name: "FitVaultCore",
             dependencies: [
+                "GarminConnectWeb",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
@@ -50,9 +57,17 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "GarminConnectWebTests",
+            dependencies: [
+                "GarminConnectWeb",
+                .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
+            ]
+        ),
+        .testTarget(
             name: "FitVaultCoreTests",
             dependencies: [
                 "FitVaultCore",
+                "GarminConnectWeb",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),

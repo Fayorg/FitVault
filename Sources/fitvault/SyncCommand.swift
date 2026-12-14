@@ -51,8 +51,8 @@ struct SyncCommand: AsyncParsableCommand {
         }
 
         let database = try vault.openDatabase()
-        let client = vault.makeClient(settings: settings, keyResolver: options.keyResolver)
-        let engine = vault.makeEngine(database: database, source: client, settings: settings)
+        let sources = await vault.makeSources(settings: settings, keyResolver: options.keyResolver)
+        let engine = vault.makeEngine(database: database, sources: sources, settings: settings)
         let syncOptions = SyncOptions(
             backfill: !noBackfill,
             datasets: selected,
@@ -69,7 +69,7 @@ struct SyncCommand: AsyncParsableCommand {
         if report.aborted != nil {
             throw ExitCode(2)
         }
-        if !report.failures.isEmpty {
+        if !report.failures.isEmpty || report.skipped.keys.contains(where: { selected?.contains($0) == true }) {
             throw ExitCode(1)
         }
     }
@@ -95,6 +95,8 @@ enum SyncPrinter {
             Console.error("\(time())   \(dataset.rawValue) done: \(result), \(requests) requests")
         case .datasetFailed(let dataset, let message):
             Console.error("\(time())   \(dataset.rawValue) FAILED: \(message)")
+        case .datasetSkipped(let dataset, let reason):
+            Console.error("\(time())   \(dataset.rawValue) skipped: \(reason)")
         case .warning(let dataset, let message):
             Console.error("\(time())   \(dataset.rawValue) warning: \(message)")
         case .finished:
@@ -107,6 +109,17 @@ enum SyncPrinter {
         Swift.print("\(report.mode == .backfill ? "Backfill" : "Sync") finished in \(seconds / 60)m \(seconds % 60)s: \(report.requests) requests, \(report.records) records.")
         for (dataset, message) in report.failures.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             Swift.print("  \(dataset.rawValue): \(message)")
+        }
+        if let restore = report.restore, let line = ConnectText.restoreSummary(restore) {
+            Swift.print(line)
+        }
+        for (source, message) in report.sourceErrors.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            Swift.print("\(source.title) stopped: \(message)")
+        }
+        let skipped = report.skipped.filter { report.aborted == nil || $0.key.source != .personalAPI }
+        for reason in Set(skipped.values).sorted() {
+            let names = skipped.filter { $0.value == reason }.keys.map(\.rawValue).sorted().joined(separator: ", ")
+            Swift.print("Skipped \(names): \(reason)")
         }
         if let aborted = report.aborted {
             Swift.print("Stopped early: \(aborted)")

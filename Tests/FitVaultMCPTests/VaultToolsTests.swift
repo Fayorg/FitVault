@@ -215,6 +215,30 @@ struct VaultToolsTests {
         #expect(rows(weeks.json).map { $0["week_start"] as? String } == ["2026-12-07", "2026-12-14"])
     }
 
+    @Test("15-minute steps are described, covered and summed per day")
+    func stepsInterval() async throws {
+        let harness = try Harness()
+        try await harness.database.writer.write { db in
+            let start = CalendarDate("2026-12-13")!.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(-3600)
+            for index in 0..<96 {
+                let from = start.addingTimeInterval(TimeInterval(index * 900))
+                try db.execute(
+                    sql: "INSERT INTO steps_interval (date, start_gmt, end_gmt, start_local, end_local, steps) VALUES ('2026-12-13', ?, ?, ?, ?, ?)",
+                    arguments: [Timestamp.iso(from), Timestamp.iso(from.addingTimeInterval(900)), "local-\(index)", "local-\(index + 1)", index < 4 ? 100 : 0]
+                )
+            }
+        }
+        let schema = try await harness.call("describe_schema")
+        let object = schema.json as? [String: Any]
+        #expect((object?["objects"] as? [String: Any])?["steps_interval"] != nil)
+        #expect((object?["notes"] as? [String: Any])?["steps_interval"] != nil)
+        let overview = try await harness.call("vault_overview")
+        let coverage = ((overview.json as? [String: Any])?["coverage"] as? [String: Any])?["steps_interval"] as? [String: Any]
+        #expect(coverage?["rows"] as? Int == 96)
+        let sums = try await harness.call("run_sql", ["sql": "SELECT date, SUM(steps) AS steps FROM steps_interval GROUP BY date"])
+        #expect(rows(sums.json).first?["steps"] as? Int == 400)
+    }
+
     @Test("Slow queries are stopped by the timeout")
     func sqlTimeout() async throws {
         let harness = try Harness(sqlTimeout: 0.3)
