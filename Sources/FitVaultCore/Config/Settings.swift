@@ -48,6 +48,7 @@ public struct Settings: Codable, Sendable, Hashable {
     public var backupDailyRetention: Int
     public var backupWeeklyRetention: Int
     public var apiKeyExpiry: CalendarDate?
+    public var shareLocationWithAI: Bool
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -59,7 +60,8 @@ public struct Settings: Codable, Sendable, Hashable {
         backupFolder: String? = nil,
         backupDailyRetention: Int = 14,
         backupWeeklyRetention: Int = 8,
-        apiKeyExpiry: CalendarDate? = nil
+        apiKeyExpiry: CalendarDate? = nil,
+        shareLocationWithAI: Bool = false
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -71,6 +73,7 @@ public struct Settings: Codable, Sendable, Hashable {
         self.backupDailyRetention = backupDailyRetention
         self.backupWeeklyRetention = backupWeeklyRetention
         self.apiKeyExpiry = apiKeyExpiry
+        self.shareLocationWithAI = shareLocationWithAI
     }
 
     public init(from decoder: any Decoder) throws {
@@ -86,6 +89,7 @@ public struct Settings: Codable, Sendable, Hashable {
         backupDailyRetention = try container.decodeIfPresent(Int.self, forKey: .backupDailyRetention) ?? defaults.backupDailyRetention
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
+        shareLocationWithAI = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithAI) ?? defaults.shareLocationWithAI
     }
 
     public func isEnabled(_ dataset: Dataset) -> Bool {

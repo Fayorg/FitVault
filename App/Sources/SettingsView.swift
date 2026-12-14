@@ -291,6 +291,7 @@ struct ClaudeSettings: View {
 
     var body: some View {
         Form {
+            AIPrivacySection()
             Section("Claude Desktop") {
                 LabeledContent("Status") {
                     if connected {

@@ -235,6 +235,7 @@ extension VaultTools {
         guard sql.range(of: #"\b(ATTACH|DETACH|PRAGMA)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else {
             throw ToolError("ATTACH, DETACH and PRAGMA are not allowed.")
         }
+        try LocationPrivacy.check(sql, sharing: locationSharing.isOn)
         let reader = reader
         return try await withTimeout(sqlTimeout) {
             try await reader.read { db in

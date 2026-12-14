@@ -100,6 +100,24 @@ struct Arguments {
         }
     }
 
+    func strings(_ key: String) throws -> [String] {
+        switch values[key] {
+        case nil, .null:
+            return []
+        case .string(let text):
+            return text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        case .array(let items):
+            return try items.map { item in
+                guard case .string(let text) = item else {
+                    throw ToolError("Every item in '\(key)' must be a string.")
+                }
+                return text.trimmingCharacters(in: .whitespaces)
+            }.filter { !$0.isEmpty }
+        default:
+            throw ToolError("'\(key)' must be a list of strings.")
+        }
+    }
+
     func date(_ key: String, today: CalendarDate) throws -> CalendarDate? {
         guard let text = string(key)?.lowercased() else {
             return nil
