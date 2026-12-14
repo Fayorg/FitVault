@@ -51,8 +51,8 @@ struct SyncCommand: AsyncParsableCommand {
         }
 
         let database = try vault.openDatabase()
-        let client = vault.makeClient(settings: settings, keyResolver: options.keyResolver)
-        let engine = vault.makeEngine(database: database, source: client, settings: settings)
+        let sources = await vault.makeSources(settings: settings, keyResolver: options.keyResolver)
+        let engine = vault.makeEngine(database: database, sources: sources, settings: settings)
         let syncOptions = SyncOptions(
             backfill: !noBackfill,
             datasets: selected,
@@ -69,7 +69,7 @@ struct SyncCommand: AsyncParsableCommand {
         if report.aborted != nil {
             throw ExitCode(2)
         }
-        if !report.failures.isEmpty {
+        if !report.failures.isEmpty || report.skipped.keys.contains(where: { selected?.contains($0) == true }) {
             throw ExitCode(1)
         }
     }

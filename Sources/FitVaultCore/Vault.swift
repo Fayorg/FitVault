@@ -1,14 +1,33 @@
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
+
+public struct SyncSources: Sendable {
+    public var sources: [DataSourceKind: any GarminDataSource]
+    public var unavailable: [DataSourceKind: String]
+
+    public init(sources: [DataSourceKind: any GarminDataSource], unavailable: [DataSourceKind: String] = [:]) {
+        self.sources = sources
+        self.unavailable = unavailable
+    }
+}
 
 public struct Vault: Sendable {
     public static let version = "0.1.0"
 
     public let paths: Paths
+    public let connectWebStore: any ConnectWebSessionStore
+    public let connectWebTransport: any HTTPTransport
 
-    public init(paths: Paths = .default) {
+    public init(
+        paths: Paths = .default,
+        connectWebStore: any ConnectWebSessionStore = KeychainConnectWebSessionStore(),
+        connectWebTransport: any HTTPTransport = URLSessionTransport()
+    ) {
         self.paths = paths
+        self.connectWebStore = connectWebStore
+        self.connectWebTransport = connectWebTransport
     }
 
     public func loadSettings() throws -> Settings {
@@ -48,6 +67,59 @@ public struct Vault: Sendable {
 
     public func makeEngine(database: AppDatabase, source: any GarminDataSource, settings: Settings) -> SyncEngine {
         SyncEngine(database: database, source: source, paths: paths, settings: settings)
+    }
+
+    public func makeEngine(database: AppDatabase, sources: SyncSources, settings: Settings) -> SyncEngine {
+        SyncEngine(database: database, sources: sources.sources, unavailable: sources.unavailable, paths: paths, settings: settings)
+    }
+
+    public func makeConnectWebClient(settings: Settings) -> ConnectWebClient {
+        var configuration = ConnectWebConfiguration()
+        configuration.minRequestInterval = max(settings.connectWebRequestInterval, 0.5)
+        return ConnectWebClient(store: connectWebStore, configuration: configuration, transport: connectWebTransport)
+    }
+
+    public func makeSources(
+        settings: Settings,
+        keyResolver: APIKeyResolver = APIKeyResolver(),
+        metricsHandler: (@Sendable (RequestMetrics) -> Void)? = nil,
+        now: Date = Date()
+    ) async -> SyncSources {
+        var result = SyncSources(sources: [.personalAPI: makeClient(settings: settings, keyResolver: keyResolver, metricsHandler: metricsHandler)])
+        guard settings.connectWebEnabled else {
+            result.unavailable[.connectWeb] = ConnectWebState.offReason
+            return result
+        }
+        let state = await ConnectWebAccount(vault: self).state(settings: settings, now: now)
+        if let reason = state.syncUnavailableReason {
+            result.unavailable[.connectWeb] = reason
+        } else {
+            result.sources[.connectWeb] = makeConnectWebClient(settings: settings)
+        }
+        return result
+    }
+
+    public func personalAPIDisplayName() -> String? {
+        guard FileManager.default.fileExists(atPath: paths.database.path), let reader = try? openReadOnlyDatabase() else {
+            return nil
+        }
+        let name = try? reader.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT json_extract(body, '$.displayName') FROM raw_payload WHERE dataset = 'profile' ORDER BY fetched_at DESC LIMIT 1"
+            )
+        }
+        return name ?? nil
+    }
+
+    public func dailySteps(on day: CalendarDate) -> Int? {
+        guard FileManager.default.fileExists(atPath: paths.database.path), let reader = try? openReadOnlyDatabase() else {
+            return nil
+        }
+        let steps = try? reader.read { db in
+            try Int.fetchOne(db, sql: "SELECT steps FROM daily_summary WHERE date = ?", arguments: [day.description])
+        }
+        return steps ?? nil
     }
 
     @discardableResult

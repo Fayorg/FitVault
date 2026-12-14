@@ -177,8 +177,8 @@ final class AppModel {
         progress = "Starting…"
         lastError = nil
         syncTask = Task {
-            let client = vault.makeClient(settings: settings)
-            let engine = vault.makeEngine(database: database, source: client, settings: settings)
+            let sources = await vault.makeSources(settings: settings)
+            let engine = vault.makeEngine(database: database, sources: sources, settings: settings)
             let options = SyncOptions(backfill: backfill, downloadActivityFiles: settings.downloadActivityFiles)
             do {
                 let report = try await engine.run(options) { event in
