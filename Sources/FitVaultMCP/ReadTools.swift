@@ -38,41 +38,7 @@ extension VaultTools {
     func dailyMetrics(_ arguments: Arguments) async throws -> Value {
         let range = try period(arguments, defaultDays: 14, maxDays: 366)
         return try await reader.read { db in
-            try Output.table(db, """
-                WITH RECURSIVE days(date) AS (
-                    SELECT ? UNION ALL SELECT date(date, '+1 day') FROM days WHERE date < ?
-                )
-                SELECT
-                    d.date,
-                    s.steps,
-                    s.total_kcal AS kcal_out,
-                    s.active_kcal,
-                    n.kcal AS kcal_in,
-                    n.protein_g,
-                    n.carbs_g,
-                    n.fat_g,
-                    w.weight_kg,
-                    w.avg7_kg AS weight_avg7_kg,
-                    s.resting_hr,
-                    s.stress_avg,
-                    s.body_battery_max,
-                    s.body_battery_min,
-                    ROUND(sl.duration_s / 3600.0, 2) AS sleep_h,
-                    sl.score AS sleep_score,
-                    h.last_night_avg_ms AS hrv_ms,
-                    h.status AS hrv_status,
-                    s.intensity_minutes_moderate AS moderate_min,
-                    s.intensity_minutes_vigorous AS vigorous_min,
-                    (SELECT GROUP_CONCAT(a.type_key, ',') FROM activity a WHERE a.date = d.date) AS activities,
-                    (SELECT ROUND(SUM(a.duration_s) / 60.0, 1) FROM activity a WHERE a.date = d.date) AS training_min
-                FROM days d
-                LEFT JOIN daily_summary s ON s.date = d.date
-                LEFT JOIN sleep sl ON sl.date = d.date
-                LEFT JOIN hrv h ON h.date = d.date
-                LEFT JOIN v_weight_daily w ON w.date = d.date
-                LEFT JOIN v_nutrition_daily n ON n.date = d.date
-                ORDER BY d.date
-                """, [range.from, range.to])
+            try Output.table(db, VaultQueries.dailyMetrics, [range.from, range.to])
         }
     }
 
@@ -81,11 +47,7 @@ extension VaultTools {
         let end = try arguments.date("to", today: today) ?? today
         let firstWeek = end.adding(days: -7 * (weeks - 1)).description
         return try await reader.read { db in
-            try Output.table(db, """
-                SELECT * FROM v_week
-                WHERE week_start BETWEEN date(?, '-6 days', 'weekday 1') AND date(?, '-6 days', 'weekday 1')
-                ORDER BY week_start
-                """, [firstWeek, end.description])
+            try Output.table(db, VaultQueries.weeks, [firstWeek, end.description])
         }
     }
 
@@ -265,17 +227,89 @@ extension VaultTools {
 
     func runSQL(_ arguments: Arguments) async throws -> Value {
         let sql = try arguments.requiredString("sql")
-        let limit = try limit(arguments, default: 200, max: 2000)
+        let limit = try limit(arguments, default: 500, max: 2000)
         let keyword = sql.drop { $0.isWhitespace || $0 == "(" }.prefix(6).uppercased()
         guard keyword.hasPrefix("SELECT") || keyword.hasPrefix("WITH") else {
             throw ToolError("Only SELECT queries are allowed.")
         }
-        return try await reader.read { db in
-            let statement = try db.makeStatement(sql: sql)
-            guard statement.isReadonly else {
-                throw ToolError("Only read-only queries are allowed.")
+        guard sql.range(of: #"\b(ATTACH|DETACH|PRAGMA)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else {
+            throw ToolError("ATTACH, DETACH and PRAGMA are not allowed.")
+        }
+        let reader = reader
+        return try await withTimeout(sqlTimeout) {
+            try await reader.read { db in
+                let statement = try db.makeStatement(sql: sql)
+                guard statement.isReadonly else {
+                    throw ToolError("Only read-only queries are allowed.")
+                }
+                return try Output.table(db, sql, limit: limit)
             }
-            return try Output.table(db, sql, limit: limit)
+        }
+    }
+
+    func recovery(_ arguments: Arguments) async throws -> Value {
+        let range = try period(arguments, defaultDays: 14, maxDays: 366)
+        return try await reader.read { db in
+            [
+                "days": try Output.table(db, """
+                    WITH RECURSIVE days(date) AS (
+                        SELECT ? UNION ALL SELECT date(date, '+1 day') FROM days WHERE date < ?
+                    )
+                    SELECT
+                        d.date,
+                        ROUND(sl.duration_s / 3600.0, 2) AS sleep_h,
+                        ROUND(sl.deep_s / 3600.0, 2) AS deep_h,
+                        ROUND(sl.rem_s / 3600.0, 2) AS rem_h,
+                        sl.score AS sleep_score,
+                        h.last_night_avg_ms AS hrv_ms,
+                        h.baseline_low_ms AS hrv_baseline_low_ms,
+                        h.baseline_high_ms AS hrv_baseline_high_ms,
+                        h.status AS hrv_status,
+                        s.resting_hr,
+                        r.resting_7d_avg_bpm AS resting_hr_7d_avg,
+                        s.stress_avg,
+                        s.body_battery_max,
+                        s.body_battery_min,
+                        s.body_battery_charged,
+                        s.body_battery_drained
+                    FROM days d
+                    LEFT JOIN sleep sl ON sl.date = d.date
+                    LEFT JOIN hrv h ON h.date = d.date
+                    LEFT JOIN daily_summary s ON s.date = d.date
+                    LEFT JOIN heart_rate_daily r ON r.date = d.date
+                    ORDER BY d.date
+                    """, [range.from, range.to]),
+                "averages": try Output.record(db, """
+                    SELECT
+                        (SELECT ROUND(AVG(duration_s) / 3600.0, 2) FROM sleep WHERE date BETWEEN ?1 AND ?2) AS sleep_h,
+                        (SELECT ROUND(AVG(score), 1) FROM sleep WHERE date BETWEEN ?1 AND ?2) AS sleep_score,
+                        (SELECT ROUND(AVG(last_night_avg_ms), 1) FROM hrv WHERE date BETWEEN ?1 AND ?2) AS hrv_ms,
+                        (SELECT ROUND(AVG(resting_hr), 1) FROM daily_summary WHERE date BETWEEN ?1 AND ?2) AS resting_hr,
+                        (SELECT ROUND(AVG(stress_avg), 1) FROM daily_summary WHERE date BETWEEN ?1 AND ?2) AS stress_avg
+                    """, [range.from, range.to]),
+            ]
+        }
+    }
+
+    func trainingPlan(_ arguments: Arguments) async throws -> Value {
+        let today = today
+        let end = try arguments.date("to", today: today) ?? today.adding(days: 14)
+        let start = try arguments.date("from", today: today) ?? today.adding(days: -7)
+        guard start <= end, (start...end).dayCount <= 366 else {
+            throw ToolError("Use a range of at most 366 days with 'from' before 'to'.")
+        }
+        return try await reader.read { db in
+            try Output.table(db, "SELECT id, date, title, focus, status, status_notes, details_md, created_by FROM training_plan WHERE date BETWEEN ? AND ? ORDER BY date, id", [start.description, end.description])
+        }
+    }
+
+    func profileResource() async throws -> Value {
+        try await reader.read { db in
+            [
+                "profile": try Output.table(db, "SELECT key, value, source, updated_at FROM profile ORDER BY key"),
+                "goals": try Output.table(db, "SELECT id, kind, target, start_date, target_date, notes FROM goal WHERE active = 1 ORDER BY id"),
+                "latest_weight": try Output.record(db, "SELECT date, weight_kg, avg7_kg, delta_week_kg FROM v_weight_daily ORDER BY date DESC LIMIT 1"),
+            ]
         }
     }
 }

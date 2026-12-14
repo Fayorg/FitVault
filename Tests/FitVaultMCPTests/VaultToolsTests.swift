@@ -10,10 +10,10 @@ struct Harness {
     let database: AppDatabase
     let tools: VaultTools
 
-    init() throws {
+    init(sqlTimeout: TimeInterval = 5) throws {
         database = try AppDatabase.inMemory()
         let noon = CalendarDate("2026-12-16")!.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(12 * 3600)
-        tools = VaultTools(reader: database.writer, writer: database.writer, timeZone: TimeZone(identifier: "UTC")!, clock: { noon })
+        tools = VaultTools(reader: database.writer, writer: database.writer, timeZone: TimeZone(identifier: "UTC")!, sqlTimeout: sqlTimeout, clock: { noon })
     }
 
     func seed() async throws {
@@ -213,6 +213,36 @@ struct VaultToolsTests {
         #expect(objects?["grdb_migrations"] == nil)
         let weeks = try await harness.call("weekly_summary", ["weeks": 2])
         #expect(rows(weeks.json).map { $0["week_start"] as? String } == ["2026-12-07", "2026-12-14"])
+    }
+
+    @Test("Slow queries are stopped by the timeout")
+    func sqlTimeout() async throws {
+        let harness = try Harness(sqlTimeout: 0.3)
+        let started = Date()
+        let result = try await harness.call("run_sql", ["sql": "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT COUNT(*) FROM c"])
+        #expect(result.isError)
+        #expect((result.json as? String)?.contains("stopped") == true)
+        #expect(Date().timeIntervalSince(started) < 5)
+        let pragmaFunction = try await harness.call("run_sql", ["sql": "SELECT name FROM pragma_table_info('weight')"])
+        #expect(!pragmaFunction.isError)
+    }
+
+    @Test("Recovery, training plan and resources")
+    func recoveryAndResources() async throws {
+        let harness = try Harness()
+        try await harness.seed()
+        let recovery = try await harness.call("recovery", ["from": "2026-12-10"])
+        #expect(rows((recovery.json as? [String: Any])?["days"]).count == 7)
+        _ = try await harness.call("plan_training", ["sessions": [["date": "2026-12-18", "title": "Upper A"]]])
+        let plan = try await harness.call("training_plan")
+        #expect(rows(plan.json).map { $0["title"] as? String } == ["Upper A"])
+        let schema = try await harness.tools.resource("fitvault://schema")
+        #expect(schema.contains("strength_log"))
+        let profile = try await harness.tools.resource("fitvault://profile")
+        #expect(profile.contains("latest_weight"))
+        await #expect(throws: (any Error).self) {
+            _ = try await harness.tools.resource("fitvault://nope")
+        }
     }
 
     @Test("The weekly check-in prompt defaults to the last full week")

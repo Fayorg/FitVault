@@ -71,6 +71,20 @@ enum ToolCatalog {
             annotations: read
         ),
         Tool(
+            name: "recovery",
+            title: "Recovery",
+            description: "Per-day recovery: sleep duration, stages and score, overnight HRV against its baseline, resting heart rate and its 7-day average, stress and Body Battery, plus period averages. Default: the last 14 days. At most 366.",
+            inputSchema: Schema.object(["from": from, "to": to]),
+            annotations: read
+        ),
+        Tool(
+            name: "training_plan",
+            title: "Training plan",
+            description: "Planned and completed sessions with their status. Default: 7 days ago to 14 days ahead.",
+            inputSchema: Schema.object(["from": Schema.date("First day"), "to": Schema.date("Last day")]),
+            annotations: read
+        ),
+        Tool(
             name: "nutrition_log",
             title: "Nutrition log",
             description: "Logged meals and daily totals (calories, protein, carbs, fat). Default: the last 7 days. At most 366.",
@@ -105,10 +119,10 @@ enum ToolCatalog {
         Tool(
             name: "run_sql",
             title: "Run SQL",
-            description: "Run one read-only SQLite SELECT (or WITH … SELECT) against the vault. Results are capped. raw_payload holds the original Garmin JSON per dataset and day.",
+            description: "Run one read-only SQLite SELECT (or WITH … SELECT) against the vault. No ATTACH or PRAGMA; rows are capped and queries stop after 5 seconds. raw_payload holds the original Garmin JSON per dataset and day.",
             inputSchema: Schema.object([
                 "sql": Schema.string("A single SELECT statement"),
-                "limit": Schema.integer("Maximum rows (default 200, at most 2000)"),
+                "limit": Schema.integer("Maximum rows (default 500, at most 2000)"),
             ], required: ["sql"]),
             annotations: read
         ),

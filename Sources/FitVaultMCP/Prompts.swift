@@ -61,13 +61,16 @@ enum Prompts {
         Run my weekly check-in for \(start) to \(end) using the FitVault tools.
 
         1. Call coaching_context for my goals, plan and notes. If I have no bodyweight goal yet, ask me for one before going further.
-        2. Call weight_trend for the last 12 weeks, weekly_summary for 8 weeks up to \(end), and daily_metrics, list_activities, strength_log and nutrition_log for \(start) to \(end).
+        2. Pull the data: weight_trend for the last 12 weeks; weekly_summary for 8 weeks up to \(end); daily_metrics, recovery, list_activities, strength_log and nutrition_log for the last 14 days up to \(end); training_plan for this week and next.
         3. Report briefly:
-           - Bodyweight: this week's 7-day average against last week's, the weekly rate of change, and whether that pace reaches my goal by its deadline. For a lean bulk, about 0.25-0.5% of bodyweight per week is a sensible default unless my goals say otherwise.
+           - Bodyweight: this week's 7-day average against last week's, the weekly rate in kg and % of bodyweight, against my target rate. For a lean bulk, about 0.25-0.5% of bodyweight per week is a sensible default unless my goals say otherwise.
+           - Recovery: sleep, HRV against its baseline, resting heart rate and stress, flagging anything trending the wrong way.
            - Training: sessions done against planned, top sets and estimated 1RMs against previous weeks, weekly volume.
-           - Recovery: sleep, HRV, resting heart rate and stress, flagging anything trending the wrong way.
            - Nutrition: average calories and protein against my targets, and days with missing logs.
-        4. Propose concrete changes for next week (calorie target, training adjustments). Ask me before saving anything. Once I agree, save next week's sessions with plan_training, update this week's sessions with update_training, and save a short summary with add_note tagged "checkin".
+        4. Adjust calories by 100-200 kcal per day if the weight trend is off target; leave them alone if it is on track or the data is too thin.
+        5. Plan next week's sessions with progressive overload, and schedule a deload week every 4-6 weeks or sooner if recovery is poor.
+        6. Plan next week's meals to hit the calorie and protein targets, and write a grocery list.
+        7. Show me the plan and ask before saving. Once I agree, save the sessions with plan_training, mark this week's sessions with update_training, save meals with plan_meals and the list with save_grocery_list, update targets with set_goal if they changed, and save a short summary with add_note tagged "checkin".
 
         Keep it short and use numbers from the tools; say clearly when data is missing.
         """

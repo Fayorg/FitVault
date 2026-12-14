@@ -10,6 +10,11 @@ public enum FitVaultServer {
     Use run_sql with describe_schema for anything the other tools don't cover.
     """
 
+    public static let resources = [
+        Resource(name: "schema", uri: "fitvault://schema", title: "Vault schema", description: "Tables, views, columns and units.", mimeType: "application/json"),
+        Resource(name: "profile", uri: "fitvault://profile", title: "Profile and goals", description: "Garmin profile settings, active goals and the latest weight.", mimeType: "application/json"),
+    ]
+
     public static func make(tools: VaultTools) async -> Server {
         let server = Server(
             name: "fitvault",
@@ -18,9 +23,17 @@ public enum FitVaultServer {
             instructions: instructions,
             capabilities: Server.Capabilities(
                 prompts: .init(listChanged: false),
+                resources: .init(subscribe: false, listChanged: false),
                 tools: .init(listChanged: false)
             )
         )
+        await server.withMethodHandler(ListResources.self) { _ in
+            ListResources.Result(resources: resources)
+        }
+        await server.withMethodHandler(ReadResource.self) { params in
+            let text = try await tools.resource(params.uri)
+            return ReadResource.Result(contents: [.text(text, uri: params.uri, mimeType: "application/json")])
+        }
         await server.withMethodHandler(ListTools.self) { _ in
             ListTools.Result(tools: tools.tools)
         }

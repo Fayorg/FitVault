@@ -9,16 +9,19 @@ public struct VaultTools: Sendable {
     let writer: any DatabaseWriter
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
+    let sqlTimeout: TimeInterval
 
     public init(
         reader: any DatabaseReader,
         writer: any DatabaseWriter,
         timeZone: TimeZone = .current,
+        sqlTimeout: TimeInterval = 5,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.reader = reader
         self.writer = writer
         self.timeZone = timeZone
+        self.sqlTimeout = sqlTimeout
         self.clock = clock
     }
 
@@ -62,6 +65,8 @@ public struct VaultTools: Sendable {
         case "list_activities": return try await listActivities(arguments)
         case "activity_detail": return try await activityDetail(arguments)
         case "sleep": return try await sleep(arguments)
+        case "recovery": return try await recovery(arguments)
+        case "training_plan": return try await trainingPlan(arguments)
         case "nutrition_log": return try await nutritionLog(arguments)
         case "strength_log": return try await strengthLog(arguments)
         case "coaching_context": return try await coachingContext()
@@ -90,6 +95,34 @@ public struct VaultTools: Sendable {
             throw ToolError("Ask for at most \(maxDays) days at a time.")
         }
         return (start.description, end.description)
+    }
+
+    func withTimeout(_ seconds: TimeInterval, _ body: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        try await withThrowingTaskGroup(of: Value?.self) { group in
+            group.addTask {
+                try await body()
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return nil
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next(), let value = first else {
+                throw ToolError("The query ran longer than \(Int(seconds)) seconds and was stopped. Narrow it down or add a LIMIT.")
+            }
+            return value
+        }
+    }
+
+    public func resource(_ uri: String) async throws -> String {
+        switch uri {
+        case "fitvault://schema":
+            return Output.json(try await describeSchema())
+        case "fitvault://profile":
+            return Output.json(try await profileResource())
+        default:
+            throw MCPError.invalidParams("Unknown resource '\(uri)'.")
+        }
     }
 
     func limit(_ arguments: Arguments, default value: Int, max: Int) throws -> Int {
