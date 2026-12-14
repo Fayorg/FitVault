@@ -274,12 +274,19 @@ public final class SyncEngine: Sendable {
         guard options.backfill, !state.backfillDone else {
             return records
         }
+        var lower = start
+        if dataset.isDeviceData {
+            let summaries = try await database.writer.read { try SyncState.load($0, dataset: .dailySummaries) }
+            if summaries.backfillDone, let floor = summaries.dataFloor {
+                lower = max(start, floor)
+            }
+        }
         var emptyDays = 0
         var end = (state.oldestSynced ?? today).adding(days: -1)
-        while end >= start, emptyDays < max(options.emptySpanDays, 2 * (state.chunkDays ?? maxDays)) {
+        while end >= lower, emptyDays < max(options.emptySpanDays, 2 * (state.chunkDays ?? maxDays)) {
             try Task.checkCancellation()
             let size = state.chunkDays ?? maxDays
-            let chunkStart = max(start, end.adding(days: -(size - 1)))
+            let chunkStart = max(lower, end.adding(days: -(size - 1)))
             onEvent(.progress(dataset, detail: "\(chunkStart) … \(end)"))
             let outcome = try await fetchRange(dataset, handler: handler, range: chunkStart...end, source: source, state: &state)
             records += outcome.records

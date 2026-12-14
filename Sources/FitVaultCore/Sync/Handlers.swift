@@ -120,7 +120,10 @@ enum Handlers {
             return RangeHandler(
                 fetch: { try await $0.fetch(.bodyBatteryReports(from: $1, to: $2)) },
                 split: { splitByDate($0, items: { $0.arrayValue }, date: { $0.string("date") }) },
-                isMeaningful: { $0.number("charged") != nil || $0.number("drained") != nil || !($0["bodyBatteryValuesArray"]?.arrayValue ?? []).isEmpty },
+                isMeaningful: { json in
+                    positive(json.number("charged")) || positive(json.number("drained"))
+                        || (json["bodyBatteryValuesArray"]?.arrayValue ?? []).contains { ($0.arrayValue ?? []).dropFirst().contains { !$0.isNull } }
+                },
                 normalize: rawOnly
             )
         case .wellnessActivities:

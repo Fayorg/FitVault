@@ -85,13 +85,17 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    public var isPerDayDeviceData: Bool {
+    public var isDeviceData: Bool {
         switch self {
-        case .heartRate, .spo2, .hrvReadings:
+        case .sleep, .hrv, .vo2max, .steps, .stress, .bodyBattery, .wellnessActivities, .heartRate, .spo2, .hrvReadings:
             return true
         default:
             return false
         }
+    }
+
+    public var isPerDayDeviceData: Bool {
+        kind == .perDay && isDeviceData
     }
 }
 

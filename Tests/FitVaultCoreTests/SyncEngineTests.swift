@@ -210,6 +210,44 @@ struct SyncEngineTests {
         #expect(zone == "Europe/Zurich")
     }
 
+    @Test("Placeholder Body Battery reports with null values are not counted as data")
+    func bodyBatteryPlaceholders() async throws {
+        let vault = try TestVault()
+        let source = MockSource { request in
+            let range = request.queryRange!
+            return .json(.array(range.days.map { day in
+                ["date": .string(day.description), "charged": nil, "drained": nil, "bodyBatteryValuesArray": [[1, nil], [2, nil]]]
+            }))
+        }
+        _ = try await vault.engine(source).run(SyncOptions(datasets: [.bodyBattery]))
+
+        let state = try await vault.state(.bodyBattery)
+        #expect(state.dataFloor == nil)
+        #expect(state.backfillDone)
+        #expect(source.recorded.count < 20)
+    }
+
+    @Test("Device data backfills stop at the daily summary floor")
+    func deviceRangesStopAtFloor() async throws {
+        let vault = try TestVault()
+        var summaries = SyncState(dataset: Dataset.dailySummaries.rawValue)
+        summaries.dataFloor = CalendarDate("2026-10-01")
+        summaries.backfillDone = true
+        try await vault.database.writer.write { [summaries] db in
+            try summaries.save(db, now: Date())
+        }
+        let source = MockSource { request in
+            let range = request.pathRange!
+            return .json(.array(range.days.map { ["calendarDate": .string($0.description), "totalSteps": 0] }))
+        }
+        _ = try await vault.engine(source).run(SyncOptions(datasets: [.steps]))
+
+        let earliest = source.recorded.compactMap { $0.pathRange?.lowerBound }.min()
+        #expect(earliest == CalendarDate("2026-10-01"))
+        let state = try await vault.state(.steps)
+        #expect(state.backfillDone)
+    }
+
     @Test("Sync refuses to start without a history choice")
     func requiresHistory() async throws {
         let vault = try TestVault()
