@@ -57,6 +57,9 @@ targets:
         PRODUCT_NAME: FitVault
         SPARKLE_PUBLIC_KEY: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
+      configs:
+        Release:
+          SPARKLE_PUBLIC_KEY: 6Ryn0UD2aGSehqTFJV80uJVIpkddDJXCZIqWfXELxh8=
     dependencies:
       - package: FitVault
         product: FitVaultCore
