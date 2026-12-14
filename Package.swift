@@ -13,7 +13,7 @@ let package = Package(
         .executable(name: "fitvault-mcp", targets: ["fitvault-mcp"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/Fayorg/swift-garmin-personal-api.git", from: "0.1.0"),
+        .package(url: "https://github.com/Fayorg/swift-garmin-personal-api.git", from: "0.2.0"),
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1"),
@@ -23,6 +23,7 @@ let package = Package(
             name: "FitVaultCore",
             dependencies: [
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
+                .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
@@ -31,6 +32,7 @@ let package = Package(
             dependencies: [
                 "FitVaultCore",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
+                .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "MCP", package: "swift-sdk"),
             ]
@@ -43,6 +45,7 @@ let package = Package(
             name: "fitvault",
             dependencies: [
                 "FitVaultCore",
+                .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -51,6 +54,7 @@ let package = Package(
             dependencies: [
                 "FitVaultCore",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
+                .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
@@ -60,6 +64,7 @@ let package = Package(
                 "FitVaultMCP",
                 "FitVaultCore",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
+                .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
                 .product(name: "MCP", package: "swift-sdk"),
             ]

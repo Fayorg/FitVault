@@ -1,5 +1,5 @@
 {
-  "originHash" : "29ff36a5c5ed7ce3b8f9ec3f687f00a1084cf1520c17a0f0b997ed2b9f552036",
+  "originHash" : "4e44b81fcf31601ae95cdf22dc93415cd4706b1d14e541c32ed545e5a991a6f1",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -51,8 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Fayorg/swift-garmin-personal-api.git",
       "state" : {
-        "revision" : "c12555ce204416cfd57a49e96c305a5a93daa07c",
-        "version" : "0.1.0"
+        "revision" : "b02ddbcfc0814f4185f686b5c612f7a3d9992b5a",
+        "version" : "0.2.0"
       }
     },
     {

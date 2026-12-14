@@ -19,7 +19,7 @@ packages:
     path: ..
   GarminPersonalAPI:
     url: https://github.com/Fayorg/swift-garmin-personal-api.git
-    from: 0.1.0
+    from: 0.2.0
   ArgumentParser:
     url: https://github.com/apple/swift-argument-parser.git
     from: 1.8.2
@@ -105,6 +105,8 @@ targets:
       - package: FitVault
         product: FitVaultCore
       - package: GarminPersonalAPI
+      - package: GarminPersonalAPI
+        product: GarminFIT
       - package: ArgumentParser
 schemes:
   FitVault:
