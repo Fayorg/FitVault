@@ -1,0 +1,164 @@
+import Foundation
+import GarminPersonalAPI
+
+public enum Dataset: String, CaseIterable, Codable, Sendable {
+    case profile
+    case activityTypes
+    case heartRateZones
+    case fitnessAge
+    case dailySummaries
+    case sleep
+    case hrv
+    case weight
+    case vo2max
+    case weightGoals
+    case steps
+    case stress
+    case hydration
+    case bodyBattery
+    case wellnessActivities
+    case activities
+    case heartRate
+    case spo2
+    case hrvReadings
+    case nutrition
+    case womensHealth
+
+    public enum Kind: Sendable, Equatable {
+        case reference
+        case range(maxDays: Int)
+        case perDay
+        case activities
+    }
+
+    public var kind: Kind {
+        switch self {
+        case .profile, .activityTypes, .heartRateZones, .fitnessAge:
+            return .reference
+        case .dailySummaries, .hrv, .weight, .vo2max, .weightGoals, .wellnessActivities:
+            return .range(maxDays: 366)
+        case .sleep:
+            return .range(maxDays: 32)
+        case .steps, .stress:
+            return .range(maxDays: 28)
+        case .hydration, .bodyBattery:
+            return .range(maxDays: 31)
+        case .heartRate, .spo2, .hrvReadings, .nutrition, .womensHealth:
+            return .perDay
+        case .activities:
+            return .activities
+        }
+    }
+
+    public var enabledByDefault: Bool {
+        switch self {
+        case .nutrition, .womensHealth:
+            return false
+        default:
+            return true
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .profile: return "Profile settings"
+        case .activityTypes: return "Activity types"
+        case .heartRateZones: return "Heart rate zones"
+        case .fitnessAge: return "Fitness age"
+        case .dailySummaries: return "Daily summaries"
+        case .sleep: return "Sleep"
+        case .hrv: return "HRV"
+        case .weight: return "Weight"
+        case .vo2max: return "VO2 max"
+        case .weightGoals: return "Weight goals"
+        case .steps: return "Steps"
+        case .stress: return "Stress"
+        case .hydration: return "Hydration"
+        case .bodyBattery: return "Body Battery"
+        case .wellnessActivities: return "Wellness activities"
+        case .activities: return "Activities"
+        case .heartRate: return "Heart rate (intraday)"
+        case .spo2: return "Pulse Ox"
+        case .hrvReadings: return "HRV readings (overnight)"
+        case .nutrition: return "Nutrition (Garmin food log)"
+        case .womensHealth: return "Women's health"
+        }
+    }
+
+    public var isPerDayDeviceData: Bool {
+        switch self {
+        case .heartRate, .spo2, .hrvReadings:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+public struct RawItem: Sendable {
+    public let key: String
+    public let date: CalendarDate?
+    public let json: JSONValue
+
+    public init(key: String, date: CalendarDate?, json: JSONValue) {
+        self.key = key
+        self.date = date
+        self.json = json
+    }
+}
+
+func decodeModel<Model: Decodable>(_ type: Model.Type, from json: JSONValue) -> Model? {
+    guard let data = try? json.data() else {
+        return nil
+    }
+    return try? JSONDecoder().decode(Model.self, from: data)
+}
+
+extension JSONValue {
+    var isEmptyPayload: Bool {
+        switch self {
+        case .null:
+            return true
+        case .array(let items):
+            return items.isEmpty
+        case .object(let object):
+            return object.isEmpty || object.values.allSatisfy(\.isNull)
+        default:
+            return false
+        }
+    }
+
+    func number(_ path: String...) -> Double? {
+        var current: JSONValue? = self
+        for key in path {
+            current = current?[key]
+        }
+        return current?.doubleValue
+    }
+
+    func string(_ path: String...) -> String? {
+        var current: JSONValue? = self
+        for key in path {
+            current = current?[key]
+        }
+        return current?.stringValue
+    }
+}
+
+func rangeKey(_ from: CalendarDate, _ to: CalendarDate) -> String {
+    "\(from)..\(to)"
+}
+
+func splitByDate(_ json: JSONValue?, items: (JSONValue) -> [JSONValue]?, date: (JSONValue) -> String?) -> [RawItem]? {
+    guard let json, let list = items(json) else {
+        return nil
+    }
+    var result: [RawItem] = []
+    for item in list {
+        guard let text = date(item), let day = CalendarDate(text) else {
+            return nil
+        }
+        result.append(RawItem(key: day.description, date: day, json: item))
+    }
+    return result
+}

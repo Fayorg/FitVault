@@ -1,0 +1,114 @@
+import ArgumentParser
+import FitVaultCore
+import Foundation
+import GarminPersonalAPI
+
+struct SyncCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "sync",
+        abstract: "Download new Garmin data and continue the history backfill."
+    )
+
+    @OptionGroup var options: VaultOptions
+
+    @Flag(name: .customLong("no-backfill"), help: "Only fetch recent days; do not continue the history backfill.")
+    var noBackfill = false
+
+    @Option(name: .customLong("dataset"), help: "Only sync these datasets (repeatable).")
+    var datasets: [String] = []
+
+    @Flag(name: .customLong("no-files"), help: "Do not download activity FIT files.")
+    var noFiles = false
+
+    @Flag(name: .customLong("refresh-reference"), help: "Refresh profile, zones and other reference data now.")
+    var refreshReference = false
+
+    @Flag(name: .shortAndLong, help: "Only print the final summary.")
+    var quiet = false
+
+    func run() async throws {
+        let vault = options.vault
+        var settings = try vault.loadSettings()
+        if settings.historyStart == nil {
+            guard Console.isInteractive else {
+                throw ValidationError("History is not set yet. Run 'fitvault setup --history 1y|3y|all|YYYY-MM-DD' first.")
+            }
+            let selection = try HistorySelection.ask()
+            settings = try await vault.applyHistory(selection.choice, customStart: selection.customStart)
+        }
+
+        var selected: Set<Dataset>?
+        if !datasets.isEmpty {
+            var set = Set<Dataset>()
+            for name in datasets {
+                guard let dataset = Dataset(rawValue: name) else {
+                    let known = Dataset.allCases.map(\.rawValue).joined(separator: ", ")
+                    throw ValidationError("Unknown dataset '\(name)'. Known datasets: \(known)")
+                }
+                set.insert(dataset)
+            }
+            selected = set
+        }
+
+        let database = try vault.openDatabase()
+        let client = vault.makeClient(settings: settings, keyResolver: options.keyResolver)
+        let engine = vault.makeEngine(database: database, source: client, settings: settings)
+        let syncOptions = SyncOptions(
+            backfill: !noBackfill,
+            datasets: selected,
+            downloadActivityFiles: !noFiles,
+            forceReference: refreshReference
+        )
+        let quiet = quiet
+        let report = try await engine.run(syncOptions) { event in
+            if !quiet {
+                SyncPrinter.print(event)
+            }
+        }
+        SyncPrinter.summary(report)
+        if report.aborted != nil {
+            throw ExitCode(2)
+        }
+        if !report.failures.isEmpty {
+            throw ExitCode(1)
+        }
+    }
+}
+
+enum SyncPrinter {
+    static func time() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: Date())
+    }
+
+    static func print(_ event: SyncEvent) {
+        switch event {
+        case .started(let mode, let datasets):
+            Console.error("\(time()) \(mode == .backfill ? "Backfill" : "Sync") of \(datasets.count) datasets")
+        case .datasetStarted(let dataset):
+            Console.error("\(time()) \(dataset.title)…")
+        case .progress(let dataset, let detail):
+            Console.error("\(time())   \(dataset.rawValue): \(detail)")
+        case .datasetFinished(let dataset, let records, let requests):
+            Console.error("\(time())   \(dataset.rawValue) done: \(records) records, \(requests) requests")
+        case .datasetFailed(let dataset, let message):
+            Console.error("\(time())   \(dataset.rawValue) FAILED: \(message)")
+        case .warning(let dataset, let message):
+            Console.error("\(time())   \(dataset.rawValue) warning: \(message)")
+        case .finished:
+            break
+        }
+    }
+
+    static func summary(_ report: SyncReport) {
+        let seconds = Int(report.finishedAt.timeIntervalSince(report.startedAt))
+        Swift.print("\(report.mode == .backfill ? "Backfill" : "Sync") finished in \(seconds / 60)m \(seconds % 60)s: \(report.requests) requests, \(report.records) records.")
+        for (dataset, message) in report.failures.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            Swift.print("  \(dataset.rawValue): \(message)")
+        }
+        if let aborted = report.aborted {
+            Swift.print("Stopped early: \(aborted)")
+        }
+    }
+}

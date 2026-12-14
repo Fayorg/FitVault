@@ -1,0 +1,33 @@
+{
+  "originHash" : "2878baee5b05c05c83536d6805238f2e366e2f836e495f7907f9f0682f1a39a6",
+  "pins" : [
+    {
+      "identity" : "grdb.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/groue/GRDB.swift.git",
+      "state" : {
+        "revision" : "ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d",
+        "version" : "7.12.1"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser.git",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
+      }
+    },
+    {
+      "identity" : "swift-garmin-personal-api",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Fayorg/swift-garmin-personal-api.git",
+      "state" : {
+        "revision" : "c12555ce204416cfd57a49e96c305a5a93daa07c",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}
