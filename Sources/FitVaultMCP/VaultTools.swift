@@ -1,0 +1,102 @@
+import FitVaultCore
+import Foundation
+import GarminPersonalAPI
+import GRDB
+import MCP
+
+public struct VaultTools: Sendable {
+    let reader: any DatabaseReader
+    let writer: any DatabaseWriter
+    let timeZone: TimeZone
+    let clock: @Sendable () -> Date
+
+    public init(
+        reader: any DatabaseReader,
+        writer: any DatabaseWriter,
+        timeZone: TimeZone = .current,
+        clock: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.reader = reader
+        self.writer = writer
+        self.timeZone = timeZone
+        self.clock = clock
+    }
+
+    public static func open(vault: Vault) throws -> VaultTools {
+        let database = try vault.openDatabase()
+        let reader = try vault.openReadOnlyDatabase()
+        return VaultTools(reader: reader, writer: database.writer)
+    }
+
+    public var today: CalendarDate {
+        CalendarDate(clock(), in: timeZone)
+    }
+
+    var now: String {
+        Timestamp.iso(clock())
+    }
+
+    public var tools: [Tool] {
+        ToolCatalog.all
+    }
+
+    public func call(_ name: String, arguments: [String: Value]?) async -> CallTool.Result {
+        do {
+            let value = try await dispatch(name, Arguments(arguments))
+            return CallTool.Result(content: [.text(text: Output.json(value), annotations: nil, _meta: nil)], isError: false)
+        } catch let error as ToolError {
+            return CallTool.Result(content: [.text(text: error.message, annotations: nil, _meta: nil)], isError: true)
+        } catch let error as DatabaseError {
+            return CallTool.Result(content: [.text(text: "SQLite error: \(error.message ?? error.description)", annotations: nil, _meta: nil)], isError: true)
+        } catch {
+            return CallTool.Result(content: [.text(text: "Error: \(error.localizedDescription)", annotations: nil, _meta: nil)], isError: true)
+        }
+    }
+
+    func dispatch(_ name: String, _ arguments: Arguments) async throws -> Value {
+        switch name {
+        case "vault_overview": return try await overview()
+        case "daily_metrics": return try await dailyMetrics(arguments)
+        case "weekly_summary": return try await weeklySummary(arguments)
+        case "weight_trend": return try await weightTrend(arguments)
+        case "list_activities": return try await listActivities(arguments)
+        case "activity_detail": return try await activityDetail(arguments)
+        case "sleep": return try await sleep(arguments)
+        case "nutrition_log": return try await nutritionLog(arguments)
+        case "strength_log": return try await strengthLog(arguments)
+        case "coaching_context": return try await coachingContext()
+        case "describe_schema": return try await describeSchema()
+        case "run_sql": return try await runSQL(arguments)
+        case "log_meal": return try await logMeal(arguments)
+        case "log_strength": return try await logStrength(arguments)
+        case "set_goal": return try await setGoal(arguments)
+        case "plan_training": return try await planTraining(arguments)
+        case "update_training": return try await updateTraining(arguments)
+        case "plan_meals": return try await planMeals(arguments)
+        case "save_grocery_list": return try await saveGroceryList(arguments)
+        case "add_note": return try await addNote(arguments)
+        case "delete_entry": return try await deleteEntry(arguments)
+        default: throw ToolError("Unknown tool '\(name)'.")
+        }
+    }
+
+    func period(_ arguments: Arguments, defaultDays: Int, maxDays: Int) throws -> (from: String, to: String) {
+        let end = try arguments.date("to", today: today) ?? today
+        let start = try arguments.date("from", today: today) ?? end.adding(days: -(defaultDays - 1))
+        guard start <= end else {
+            throw ToolError("'from' must be on or before 'to'.")
+        }
+        guard (start...end).dayCount <= maxDays else {
+            throw ToolError("Ask for at most \(maxDays) days at a time.")
+        }
+        return (start.description, end.description)
+    }
+
+    func limit(_ arguments: Arguments, default value: Int, max: Int) throws -> Int {
+        let requested = try arguments.int("limit") ?? value
+        guard requested > 0 else {
+            throw ToolError("'limit' must be positive.")
+        }
+        return min(requested, max)
+    }
+}
