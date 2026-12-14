@@ -65,7 +65,9 @@ struct OnboardingView: View {
                     if choice == .custom {
                         DatePicker("Start date", selection: $customStart, in: ...Date(), displayedComponents: .date)
                     }
-                    Text("The first download runs in the background and can take about an hour for several years of data. You can change this later.")
+                    Text(choice == .everything
+                        ? "FitVault finds where your data starts on its own. The first download runs in the background and can take about an hour. You can change this later."
+                        : "The first download runs in the background and can take about an hour for several years of data. You can change this later.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

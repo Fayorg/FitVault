@@ -29,6 +29,7 @@ final class AppModel {
     var keySource: APIKeySource?
     var syncing = false
     var progress: String?
+    private var syncMode: SyncMode?
     var lastSyncAt: Date?
     var lastOutcome: String?
     var lastError: String?
@@ -202,13 +203,51 @@ final class AppModel {
 
     private func handle(_ event: SyncEvent) {
         switch event {
+        case .started(let mode, _):
+            syncMode = mode
+            progress = mode == .backfill ? "Downloading your history…" : "Syncing…"
         case .datasetStarted(let dataset):
-            progress = "\(dataset.title)…"
+            progress = syncMode == .backfill ? "Downloading history: \(dataset.title)" : "Syncing \(dataset.title)…"
         case .progress(let dataset, let detail):
-            progress = "\(dataset.title): \(detail)"
+            guard syncMode == .backfill else {
+                break
+            }
+            if dataset == .activities {
+                progress = "Downloading history: \(detail)"
+            } else if let day = CalendarDate(String(detail.prefix(10))) {
+                if let start = status?.dataStart, day < start {
+                    progress = "Downloading history: \(dataset.title), checking older dates"
+                } else {
+                    progress = "Downloading history: \(dataset.title), \(day.startOfDay(in: .current).formatted(.dateTime.month(.wide).year()))"
+                }
+            }
         default:
             break
         }
+    }
+
+    var historySummary: String {
+        guard let start = settings.historyStart else {
+            return "Not chosen yet."
+        }
+        let complete = status?.historyComplete(settings) ?? false
+        let dataStart = status?.dataStart
+        var sentences: [String] = []
+        if settings.historyChoice != .everything {
+            sentences.append("Keeping data since \(longDate(start)).")
+        }
+        if !complete {
+            sentences.append("Your history is still downloading.")
+        } else if let dataStart, settings.historyChoice == .everything || dataStart > start {
+            sentences.append("Your Garmin data starts on \(longDate(dataStart)).")
+        } else if dataStart == nil {
+            sentences.append("No Garmin data found yet.")
+        }
+        return sentences.joined(separator: " ")
+    }
+
+    private func longDate(_ date: CalendarDate) -> String {
+        date.startOfDay(in: .current).formatted(date: .long, time: .omitted)
     }
 
     private func finish(_ report: SyncReport) async {

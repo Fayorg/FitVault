@@ -68,4 +68,37 @@ struct DatabaseTests {
             }
         }
     }
+
+    @Test("Status reports where the data starts and whether the history is complete")
+    func historyStatus() async throws {
+        let database = try AppDatabase.inMemory()
+        var settings = Settings()
+        let enabled: Set<Dataset> = [.sleep, .weight, .profile]
+        settings.datasetOverrides = Dictionary(uniqueKeysWithValues: Dataset.allCases.map { ($0.rawValue, enabled.contains($0)) })
+        let pending = try await database.writer.write { db -> VaultStatus in
+            var sleep = SyncState(dataset: Dataset.sleep.rawValue)
+            sleep.oldestSynced = CalendarDate("2006-01-01")
+            sleep.dataFloor = CalendarDate("2024-07-12")
+            sleep.backfillDone = true
+            try sleep.save(db, now: Date())
+            var weight = SyncState(dataset: Dataset.weight.rawValue)
+            weight.oldestSynced = CalendarDate("2025-01-01")
+            weight.dataFloor = CalendarDate("2025-02-03")
+            try weight.save(db, now: Date())
+            return try VaultStatus.load(db)
+        }
+        #expect(pending.dataStart == CalendarDate("2024-07-12"))
+        #expect(!pending.historyComplete(settings))
+
+        let done = try await database.writer.write { db -> VaultStatus in
+            var weight = try SyncState.load(db, dataset: .weight)
+            weight.dataFloor = CalendarDate("2024-05-13")
+            weight.backfillDone = true
+            try weight.save(db, now: Date())
+            return try VaultStatus.load(db)
+        }
+        #expect(done.dataStart == CalendarDate("2024-05-13"))
+        #expect(done.historyComplete(settings))
+        #expect(!done.historyComplete(Settings()))
+    }
 }

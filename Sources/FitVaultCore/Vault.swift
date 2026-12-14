@@ -93,6 +93,19 @@ public struct VaultStatus: Sendable {
         "meal_log", "strength_log", "goal", "training_plan",
     ]
 
+    public var dataStart: CalendarDate? {
+        states.values.compactMap(\.dataFloor).min()
+    }
+
+    public func historyComplete(_ settings: Settings) -> Bool {
+        Dataset.allCases.allSatisfy { dataset in
+            guard settings.isEnabled(dataset), dataset.kind != .reference else {
+                return true
+            }
+            return states[dataset.rawValue]?.backfillDone == true
+        }
+    }
+
     public static func load(_ db: Database) throws -> VaultStatus {
         var tables: [Table] = []
         for name in summaryTables {

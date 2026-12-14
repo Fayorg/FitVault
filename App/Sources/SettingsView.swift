@@ -145,9 +145,10 @@ struct DataSettings: View {
                     DatePicker("From", selection: $customStart, in: ...Date(), displayedComponents: .date)
                 }
                 HStack {
-                    Text(model.settings.historyStart.map { "Currently from \($0.description)" } ?? "Not chosen yet")
+                    Text(model.historySummary)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Apply") {
                         Task {
@@ -155,7 +156,7 @@ struct DataSettings: View {
                         }
                     }
                 }
-                Text("Going further back resumes the backfill on the next sync. Going less far back keeps the data you already have.")
+                Text("Choosing more history downloads the extra days on the next sync. Choosing less keeps the data you already have.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

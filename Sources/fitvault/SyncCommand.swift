@@ -91,7 +91,8 @@ enum SyncPrinter {
         case .progress(let dataset, let detail):
             Console.error("\(time())   \(dataset.rawValue): \(detail)")
         case .datasetFinished(let dataset, let records, let requests):
-            Console.error("\(time())   \(dataset.rawValue) done: \(records) records, \(requests) requests")
+            let result = dataset.isRawOnly ? "kept as raw JSON" : "\(records) records"
+            Console.error("\(time())   \(dataset.rawValue) done: \(result), \(requests) requests")
         case .datasetFailed(let dataset, let message):
             Console.error("\(time())   \(dataset.rawValue) FAILED: \(message)")
         case .warning(let dataset, let message):

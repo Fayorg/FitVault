@@ -94,6 +94,15 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    public var isRawOnly: Bool {
+        switch self {
+        case .steps, .stress, .hydration, .bodyBattery, .wellnessActivities, .spo2, .hrvReadings, .womensHealth, .activityTypes, .heartRateZones:
+            return true
+        default:
+            return false
+        }
+    }
+
     public var isPerDayDeviceData: Bool {
         kind == .perDay && isDeviceData
     }
