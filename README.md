@@ -21,7 +21,8 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - exports any date range from the Export window;
 - connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
-- reminds you before the API key expires and notifies you when syncing keeps failing.
+- reminds you before the API key expires and notifies you when syncing keeps failing;
+- optionally signs in to Garmin Connect web for 15-minute steps (Settings > Connect web, unofficial, see below).
 
 The app and the command-line tool share the same vault. If both try to sync at once, the second one waits for the next run.
 
@@ -46,6 +47,7 @@ swift build -c release
 | `fitvault fit --check-all` | Decode every stored activity file and print counts only: files that failed, checksum mismatches and messages by type. |
 | `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
+| `fitvault connect login\|status\|test\|logout` | Optional Garmin Connect web sign-in (unofficial, see below). |
 | `fitvault db path` | Print the database path. |
 
 The API key is read from, in order: `--key-file`, `GARMIN_PERSONAL_API_KEY`, the Keychain (`fitvault key set`), then `~/.config/garmin/connect-personal-api-key`.
@@ -128,6 +130,19 @@ The database has three layers:
 - Activities are paged 500 at a time. New or changed activities also get their details, workout steps and original FIT file.
 - One failing dataset does not stop the others. Authentication and rate-limit errors stop the run.
 - A lock file makes sure only one sync runs at a time.
+
+## Garmin Connect web (optional, unofficial)
+
+Some data isn't available through the Personal API. FitVault can fetch it through Garmin Connect web, the interface Garmin's own apps use. For now this is only 15-minute steps. It is off by default, and the Personal API stays the source for everything else.
+
+This interface is not a public API. Garmin can change or block it at any time, and its terms may not allow automated access. FitVault identifies itself the way Garmin's mobile app does, as other open-source Garmin clients do. Turn it on only if you accept that.
+
+- **Sign in** with `fitvault connect login` or Settings > Connect web. Garmin's sign-in page opens in your browser, including any two-factor step, then hands a one-time ticket to a listener on `127.0.0.1`. FitVault never sees your password. It keeps only the session tokens, in the Keychain item "FitVault Garmin Connect web session".
+- **Session**: the access token renews itself. The sign-in lasts 30 days and is extended each time the access token renews, about once a day while FitVault syncs. If Garmin ends it, the app asks you to sign in again; FitVault never signs in on its own.
+- **Data**: the `steps_interval` table holds one row per 15-minute bucket, with GMT and local start and end times and Garmin's activity level. `date` is the local day; summing `steps` by `date` matches `daily_summary.steps`. Garmin uses one UTC offset per day, so around daylight saving changes two days can share an hour of buckets; the key is `(date, start_gmt)`. The original JSON is in `raw_payload` under `stepsIntraday`.
+- **History**: Garmin archives 15-minute data older than a few months, and archived days come back empty. They are kept as raw JSON without rows. The first download makes one request per day back to where your daily summaries start, at one request per second (about 16 minutes for two and a half years). Later syncs keep new days while they are still available.
+- **Failures stay contained**: if Connect web fails, needs a new sign-in or is rate-limited (FitVault then pauses it for 6 hours), only its datasets are skipped. The Personal API keeps syncing.
+- `fitvault connect status [--show-account]` shows the sign-in state, `fitvault connect test [--date YYYY-MM-DD]` fetches one day and compares it with the daily summary without writing anything, and `fitvault connect logout` removes the Keychain item and turns Connect web off. Synced data stays.
 
 ## Development
 
