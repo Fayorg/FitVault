@@ -95,6 +95,7 @@ public struct SyncReport: Sendable {
     public var aborted: String?
     public var skipped: [Dataset: String] = [:]
     public var sourceErrors: [DataSourceKind: String] = [:]
+    public var restore: RestoreSummary?
 
     public var succeeded: Bool {
         failures.isEmpty && aborted == nil && sourceErrors.isEmpty

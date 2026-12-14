@@ -148,6 +148,21 @@ public struct ConnectWebAccount: Sendable {
         )
     }
 
+    public func restoreProgress(settings: Settings, now: Date = Date()) -> RestoreProgress? {
+        guard let start = settings.historyStart, FileManager.default.fileExists(atPath: vault.paths.database.path),
+              let reader = try? vault.openReadOnlyDatabase()
+        else {
+            return nil
+        }
+        return try? reader.read { try ArchiveRestore.progress($0, start: start, today: .today(), now: now) }
+    }
+
+    public func setRestoreArchived(_ enabled: Bool) throws {
+        var settings = try vault.loadSettings()
+        settings.connectWebRestoreArchived = enabled
+        try vault.save(settings)
+    }
+
     public func signIn(timeout: TimeInterval = 600, open: @Sendable (URL) async throws -> Void) async throws -> ConnectWebSignInResult {
         try vault.paths.prepare()
         let lock = try SyncLock(url: vault.paths.syncLock)

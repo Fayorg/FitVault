@@ -47,6 +47,15 @@ public enum Timestamp {
         return formatter.string(from: date)
     }
 
+    public static func parse(_ text: String?) -> Date? {
+        guard let text else {
+            return nil
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text)
+    }
+
     public static func gmt(epochMilliseconds: Int?) -> String? {
         guard let epochMilliseconds else {
             return nil

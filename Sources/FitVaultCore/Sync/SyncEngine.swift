@@ -81,6 +81,7 @@ public final class SyncEngine: Sendable {
     let unavailable: [DataSourceKind: String]
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
+    let restoreSettle: TimeInterval
 
     public init(
         database: AppDatabase,
@@ -89,8 +90,10 @@ public final class SyncEngine: Sendable {
         paths: Paths,
         settings: Settings,
         timeZone: TimeZone = .current,
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        restoreSettle: TimeInterval = 10
     ) {
+        self.restoreSettle = restoreSettle
         self.database = database
         self.sources = sources
         self.unavailable = unavailable
@@ -170,6 +173,23 @@ public final class SyncEngine: Sendable {
                         report.sourceErrors[dataset.source] = message
                     }
                 }
+            }
+        }
+
+        if datasets.contains(.stepsIntraday), settings.connectWebRestoreArchived, report.aborted != "Cancelled", !Task.isCancelled,
+           stopped[.connectWeb] == nil, let counting = counters[.connectWeb], let restorer = sources[.connectWeb] as? any ArchiveRestoring {
+            do {
+                report.restore = try await restoreArchived(source: counting, restorer: restorer, start: historyStart, onEvent: onEvent)
+            } catch is CancellationError {
+                report.aborted = "Cancelled"
+            } catch {
+                let message = describe(error)
+                if Self.isFatal(error) {
+                    report.sourceErrors[.connectWeb] = message
+                } else {
+                    report.restore = RestoreSummary(problem: message)
+                }
+                onEvent(.warning(.stepsIntraday, message: "Restoring archived days: \(message)"))
             }
         }
 

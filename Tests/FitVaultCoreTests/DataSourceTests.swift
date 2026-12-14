@@ -50,6 +50,8 @@ struct DataSourceTests {
         let settings = try JSONDecoder().decode(Settings.self, from: Data("{}".utf8))
         #expect(!settings.connectWebEnabled)
         #expect(settings.connectWebRequestInterval == 1)
+        #expect(settings.connectWebRestoreArchived)
+        #expect(settings.connectWebRestoresPerDay == 20)
     }
 
     @Test("A sync with Connect web off makes no Connect web requests")

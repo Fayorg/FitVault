@@ -122,12 +122,24 @@ public final class ConnectWebClient: Sendable {
     }
 
     public func sendRaw<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
+        try await send(endpoint, method: "GET")
+    }
+
+    public func requestRestore(on date: CalendarDate) async throws -> ConnectWebRestoreStatus {
+        let raw = try await send(ConnectWebEndpoints.requestRestore(on: date), method: "POST")
+        return ConnectWebRestoreStatus((try? JSONValue(data: raw.data))?["status"]?.stringValue)
+    }
+
+    func send<Response: Sendable>(_ endpoint: Endpoint<Response>, method: String) async throws -> RawResponse {
         var refreshedAfterUnauthorized = false
         while true {
             let session = try await sessions.valid(forceRefresh: false)
             let url = try makeURL(endpoint)
             var request = URLRequest(url: url)
-            request.httpMethod = "GET"
+            request.httpMethod = method
+            if method != "GET" {
+                request.httpBody = Data()
+            }
             request.timeoutInterval = configuration.timeout
             for (key, value) in ConnectWebConfiguration.nativeHeaders {
                 request.setValue(value, forHTTPHeaderField: key)
@@ -182,6 +194,34 @@ public final class ConnectWebClient: Sendable {
     }
 }
 
+public enum ConnectWebRestoreStatus: Sendable, Hashable {
+    case submitted
+    case complete
+    case noFiles
+    case denied
+    case other(String)
+
+    public init(_ value: String?) {
+        switch value?.uppercased() {
+        case "SUBMITTED": self = .submitted
+        case "COMPLETE": self = .complete
+        case "NO_FILES_FOUND": self = .noFiles
+        case "DENIED": self = .denied
+        default: self = .other(value ?? "")
+        }
+    }
+
+    public var garminValue: String {
+        switch self {
+        case .submitted: return "SUBMITTED"
+        case .complete: return "COMPLETE"
+        case .noFiles: return "NO_FILES_FOUND"
+        case .denied: return "DENIED"
+        case .other(let value): return value
+        }
+    }
+}
+
 public struct ConnectWebProfile: Sendable, Hashable {
     public let displayName: String?
     public let profileID: Int?
@@ -194,5 +234,9 @@ public enum ConnectWebEndpoints {
 
     public static func dailySummaryChart(on date: CalendarDate) -> Endpoint<JSONValue> {
         Endpoint(path: "/wellness-service/wellness/dailySummaryChart", query: [URLQueryItem(name: "date", value: date.description)])
+    }
+
+    public static func requestRestore(on date: CalendarDate) -> Endpoint<JSONValue> {
+        Endpoint(path: "/wellness-service/wellness/epoch/request/\(date)")
     }
 }

@@ -262,6 +262,15 @@ struct ConnectWebSettings: View {
                         }
                     }
                 }
+                Toggle("Restore archived days", isOn: Binding(
+                    get: { model.settings.connectWebRestoreArchived },
+                    set: { value in model.setRestoreArchived(value) }
+                ))
+                .disabled(!model.settings.connectWebEnabled)
+                Text(restoreText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if model.syncing, !model.connectWebSigningIn {
                     Text("Available when the current sync finishes.")
                         .font(.caption)
@@ -283,7 +292,7 @@ struct ConnectWebSettings: View {
             Section("About Connect web") {
                 Text("Connect web is the interface Garmin's own apps use. It isn't an official API: Garmin can change or block it at any time, and its terms may not allow this kind of use. FitVault uses it only for data the Personal API doesn't offer (for now, 15-minute steps), makes about one request per second, and never signs in on its own.")
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Your password stays with Garmin. FitVault keeps only the sign-in session, in your Keychain. Garmin archives older 15-minute data, so the first download usually reaches back only a few months.")
+                Text("Your password stays with Garmin. FitVault keeps only the sign-in session, in your Keychain.")
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.caption)
@@ -297,6 +306,26 @@ struct ConnectWebSettings: View {
 
     var hasSession: Bool {
         model.connectWeb?.hasSession ?? false
+    }
+
+    var restoreText: String {
+        let perDay = model.settings.connectWebRestoresPerDay
+        let intro = "Garmin archives 15-minute data after a few months. FitVault asks Garmin to restore \(perDay) archived days a day and downloads them as soon as Garmin has them."
+        guard model.settings.connectWebRestoreArchived, let progress = model.restoreProgress else {
+            return intro
+        }
+        var parts = ["\(progress.restored) restored", "\(progress.waiting) waiting", "\(progress.remaining) to go"]
+        if progress.unavailable > 0 {
+            parts.append("\(progress.unavailable) not available")
+        }
+        var text = intro + " " + parts.joined(separator: ", ") + "."
+        if progress.remaining > 0 {
+            text += " About \(progress.daysLeft(perDay: perDay)) days left."
+        }
+        if let until = progress.pausedUntil {
+            text += " Garmin's daily limit was reached; FitVault continues after \(until.formatted(date: .omitted, time: .shortened))."
+        }
+        return text
     }
 
     var statusText: String {

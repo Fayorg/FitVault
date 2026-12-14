@@ -1,4 +1,5 @@
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
 @testable import FitVaultCore
@@ -38,12 +39,26 @@ struct MockReply: Sendable {
     static let noContent = MockReply(status: 204, data: Data())
 }
 
-final class MockSource: GarminDataSource {
+final class MockSource: GarminDataSource, ArchiveRestoring {
     let requests = Locked<[MockRequest]>([])
+    let restores = Locked<[CalendarDate]>([])
     let handler: @Sendable (MockRequest) throws -> MockReply
+    let restoreHandler: (@Sendable (CalendarDate) throws -> ConnectWebRestoreStatus)?
 
-    init(handler: @escaping @Sendable (MockRequest) throws -> MockReply) {
+    init(
+        handler: @escaping @Sendable (MockRequest) throws -> MockReply,
+        restore: (@Sendable (CalendarDate) throws -> ConnectWebRestoreStatus)? = nil
+    ) {
         self.handler = handler
+        self.restoreHandler = restore
+    }
+
+    func requestRestore(on date: CalendarDate) async throws -> ConnectWebRestoreStatus {
+        restores.withValue { $0.append(date) }
+        guard let restoreHandler else {
+            throw GarminAPIError.http(status: 404, body: nil)
+        }
+        return try restoreHandler(date)
     }
 
     func fetch<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
@@ -111,7 +126,8 @@ struct TestVault {
             paths: paths,
             settings: settings,
             timeZone: TimeZone(identifier: "UTC")!,
-            clock: { clock.current }
+            clock: { clock.current },
+            restoreSettle: 0
         )
     }
 

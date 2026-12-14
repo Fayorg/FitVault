@@ -44,6 +44,7 @@ final class AppModel {
     var connectWebSigningIn = false
     var connectWebMessage: String?
     var connectWebError: String?
+    var restoreProgress: RestoreProgress?
 
     private var syncTask: Task<Void, Never>?
     private var signInTask: Task<Void, Never>?
@@ -393,6 +394,13 @@ final class AppModel {
 
     func refreshConnectWeb() async {
         connectWeb = await ConnectWebAccount(vault: vault).state(settings: settings)
+        if let database, let start = settings.historyStart {
+            restoreProgress = try? await database.writer.read { try ArchiveRestore.progress($0, start: start, today: .today()) }
+        }
+    }
+
+    func setRestoreArchived(_ enabled: Bool) {
+        update { $0.connectWebRestoreArchived = enabled }
     }
 
     func signInConnectWeb() {

@@ -27,6 +27,26 @@ struct ConnectWebClientTests {
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
     }
 
+    @Test("Restore requests are POSTs for one day and report Garmin's status", arguments: [
+        ("SUBMITTED", ConnectWebRestoreStatus.submitted),
+        ("COMPLETE", .complete),
+        ("NO_FILES_FOUND", .noFiles),
+        ("DENIED", .denied),
+        ("QUEUED", .other("QUEUED")),
+    ])
+    func restoreRequest(reply: String, expected: ConnectWebRestoreStatus) async throws {
+        let transport = StubTransport { _ in .json("{\"status\": \"\(reply)\"}") }
+        let (client, _) = client(transport, session: session(expiresIn: 86400))
+        let status = try await client.requestRestore(on: CalendarDate("2025-07-15")!)
+
+        #expect(status == expected)
+        let request = try #require(transport.recorded.first)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.absoluteString == "https://connectapi.garmin.com/wellness-service/wellness/epoch/request/2025-07-15")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-1")
+        #expect(transport.recorded.count == 1)
+    }
+
     @Test("Without a session the client refuses to call Garmin")
     func notSignedIn() async throws {
         let transport = StubTransport { _ in .json("[]") }

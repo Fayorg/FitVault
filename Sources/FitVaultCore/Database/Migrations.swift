@@ -13,8 +13,22 @@ enum Migrations {
         migrator.registerMigration("v2-steps-interval") { db in
             try db.execute(sql: stepsIntervalSchema)
         }
+        migrator.registerMigration("v3-connect-web-restore") { db in
+            try db.execute(sql: restoreSchema)
+        }
         return migrator
     }
+
+    static let restoreSchema = """
+    CREATE TABLE connect_web_restore (
+        date TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        requested_at TEXT,
+        checked_at TEXT,
+        garmin_status TEXT
+    );
+    """
 
     static let stepsIntervalSchema = """
     CREATE TABLE steps_interval (

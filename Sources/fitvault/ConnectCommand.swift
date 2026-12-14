@@ -13,7 +13,7 @@ struct ConnectCommand: AsyncParsableCommand {
         browser; FitVault never sees your password and keeps only the session tokens in the Keychain. \
         Garmin can change or block this interface at any time.
         """,
-        subcommands: [Login.self, Status.self, Test.self, Logout.self]
+        subcommands: [Login.self, Status.self, Test.self, Restore.self, Logout.self]
     )
 
     struct Login: AsyncParsableCommand {
@@ -61,10 +61,33 @@ struct ConnectCommand: AsyncParsableCommand {
         func run() async throws {
             let vault = options.vault
             let settings = try vault.loadSettings()
-            let state = await ConnectWebAccount(vault: vault).state(settings: settings)
+            let account = ConnectWebAccount(vault: vault)
+            let state = await account.state(settings: settings)
             for line in ConnectText.lines(state, showAccount: showAccount) {
                 print(line)
             }
+            print(ConnectText.restoreLine(settings: settings, progress: account.restoreProgress(settings: settings)))
+        }
+    }
+
+    struct Restore: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Turn the slow restore of archived days on or off.",
+            discussion: "Garmin archives 15-minute data after a few months. While this is on, each sync asks Garmin to restore a few archived days (20 a day by default) and downloads them as soon as Garmin has them."
+        )
+
+        @OptionGroup var options: VaultOptions
+
+        @Argument(help: "on or off")
+        var state: String
+
+        func run() async throws {
+            guard state == "on" || state == "off" else {
+                throw ValidationError("Use 'on' or 'off'.")
+            }
+            let vault = options.vault
+            try ConnectWebAccount(vault: vault).setRestoreArchived(state == "on")
+            print(ConnectText.restoreLine(settings: try vault.loadSettings(), progress: nil))
         }
     }
 
@@ -150,6 +173,49 @@ enum ConnectText {
         case .unreadable(let message):
             return "on, session unreadable: \(message)"
         }
+    }
+
+    static func restoreLine(settings: Settings, progress: RestoreProgress?) -> String {
+        guard settings.connectWebRestoreArchived else {
+            return "Restoring archived days: off ('fitvault connect restore on' to turn it on)"
+        }
+        guard let progress else {
+            return "Restoring archived days: on, \(settings.connectWebRestoresPerDay) a day"
+        }
+        var line = "Archived days: \(progress.restored) restored, \(progress.waiting) waiting, \(progress.remaining) to go"
+        if progress.remaining > 0 {
+            line += " (about \(progress.daysLeft(perDay: settings.connectWebRestoresPerDay)) days at \(settings.connectWebRestoresPerDay) a day)"
+        }
+        if progress.unavailable > 0 {
+            line += ", \(progress.unavailable) not available"
+        }
+        if let until = progress.pausedUntil {
+            line += ". Garmin's daily limit was reached; requests resume after \(date(until))"
+        }
+        return line
+    }
+
+    static func restoreSummary(_ summary: RestoreSummary) -> String? {
+        guard !summary.isEmpty else {
+            return nil
+        }
+        var parts: [String] = []
+        if summary.restored > 0 {
+            parts.append("\(summary.restored) restored")
+        }
+        if summary.requested > 0 {
+            parts.append("\(summary.requested) requested")
+        }
+        if summary.unavailable > 0 {
+            parts.append("\(summary.unavailable) not available")
+        }
+        if summary.limitReached {
+            parts.append("Garmin's daily limit reached")
+        }
+        if let problem = summary.problem {
+            parts.append(problem)
+        }
+        return "Archived days: " + parts.joined(separator: ", ")
     }
 
     static func lines(_ state: ConnectWebState, showAccount: Bool) -> [String] {

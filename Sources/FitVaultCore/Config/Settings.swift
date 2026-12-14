@@ -51,6 +51,8 @@ public struct Settings: Codable, Sendable, Hashable {
     public var shareLocationWithAI: Bool
     public var connectWebEnabled: Bool
     public var connectWebRequestInterval: Double
+    public var connectWebRestoreArchived: Bool
+    public var connectWebRestoresPerDay: Int
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -65,7 +67,9 @@ public struct Settings: Codable, Sendable, Hashable {
         apiKeyExpiry: CalendarDate? = nil,
         shareLocationWithAI: Bool = false,
         connectWebEnabled: Bool = false,
-        connectWebRequestInterval: Double = 1
+        connectWebRequestInterval: Double = 1,
+        connectWebRestoreArchived: Bool = true,
+        connectWebRestoresPerDay: Int = 20
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -80,6 +84,8 @@ public struct Settings: Codable, Sendable, Hashable {
         self.shareLocationWithAI = shareLocationWithAI
         self.connectWebEnabled = connectWebEnabled
         self.connectWebRequestInterval = connectWebRequestInterval
+        self.connectWebRestoreArchived = connectWebRestoreArchived
+        self.connectWebRestoresPerDay = connectWebRestoresPerDay
     }
 
     public init(from decoder: any Decoder) throws {
@@ -98,6 +104,8 @@ public struct Settings: Codable, Sendable, Hashable {
         shareLocationWithAI = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithAI) ?? defaults.shareLocationWithAI
         connectWebEnabled = try container.decodeIfPresent(Bool.self, forKey: .connectWebEnabled) ?? defaults.connectWebEnabled
         connectWebRequestInterval = try container.decodeIfPresent(Double.self, forKey: .connectWebRequestInterval) ?? defaults.connectWebRequestInterval
+        connectWebRestoreArchived = try container.decodeIfPresent(Bool.self, forKey: .connectWebRestoreArchived) ?? defaults.connectWebRestoreArchived
+        connectWebRestoresPerDay = try container.decodeIfPresent(Int.self, forKey: .connectWebRestoresPerDay) ?? defaults.connectWebRestoresPerDay
     }
 
     public func isSourceEnabled(_ source: DataSourceKind) -> Bool {

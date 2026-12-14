@@ -110,6 +110,9 @@ enum SyncPrinter {
         for (dataset, message) in report.failures.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             Swift.print("  \(dataset.rawValue): \(message)")
         }
+        if let restore = report.restore, let line = ConnectText.restoreSummary(restore) {
+            Swift.print(line)
+        }
         for (source, message) in report.sourceErrors.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             Swift.print("\(source.title) stopped: \(message)")
         }
