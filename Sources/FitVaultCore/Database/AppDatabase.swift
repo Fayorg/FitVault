@@ -20,11 +20,12 @@ public final class AppDatabase: Sendable {
         return try AppDatabase(pool)
     }
 
-    public static func openReadOnly(at url: URL) throws -> any DatabaseReader {
+    public static func openReadOnly(at url: URL, prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
         var configuration = Configuration()
         configuration.readonly = true
         configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
+            try prepare?(db)
             try db.execute(sql: "PRAGMA query_only = ON")
         }
         return try DatabasePool(path: url.path, configuration: configuration)
