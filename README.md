@@ -146,6 +146,22 @@ CODE_SIGN_IDENTITY = Apple Development
 DEVELOPMENT_TEAM = YOURTEAMID
 ```
 
+## Releases and updates
+
+The app checks this repository's GitHub releases once a day with [Sparkle](https://sparkle-project.org) and verifies each update's EdDSA signature before installing it. Development builds do not check for updates.
+
+Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Developer ID certificate, notarizes, staples, signs the update for Sparkle and publishes `FitVault-X.Y.Z.zip` and `appcast.xml` to a GitHub release. The tag must match `Vault.version`. The workflow needs these repository secrets:
+
+| Secret | Contents |
+| --- | --- |
+| `DEVELOPER_ID_CERTIFICATE_P12` | Base64 of the exported Developer ID Application certificate and key (.p12) |
+| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | Password of that .p12 |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+| `NOTARY_API_KEY_P8` | Base64 of an App Store Connect API key (.p8) |
+| `NOTARY_API_KEY_ID` | Its key ID |
+| `NOTARY_API_ISSUER_ID` | Its issuer ID |
+| `SPARKLE_PRIVATE_KEY` | Sparkle EdDSA private key (`generate_keys -x`) |
+
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
