@@ -1,6 +1,6 @@
 # FitVault
 
-A macOS menu bar app that keeps a local copy of your Garmin Connect data, exposes it to Claude through a local MCP server, and exports it to CSV, JSON or SQLite. Nothing is exposed to the internet.
+A macOS menu bar app that keeps a local copy of your Garmin Connect data, exposes it to AI apps on your Mac (Claude, Codex, Gemini CLI and others) through a local MCP server, and exports it to CSV, JSON or SQLite. Nothing is exposed to the internet.
 
 Built on [swift-garmin-personal-api](https://github.com/Fayorg/swift-garmin-personal-api), an unofficial client. Not affiliated with Garmin.
 
@@ -19,7 +19,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - shows your 7-day weight trend, last night's sleep, HRV status, resting heart rate and what you logged eating today;
 - makes a verified backup once a day;
 - exports any date range from the Export window;
-- connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it, and lets you choose there whether AI apps may see GPS positions (off by default);
+- connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (also in the menu as Connect AI apps…), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
 - reminds you before the API key expires and notifies you when syncing keeps failing;
 - optionally signs in to Garmin Connect web for 15-minute steps (Settings > Connect web, unofficial, see below).
@@ -48,46 +48,61 @@ swift build -c release
 | `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
 | `fitvault connect login\|status\|test\|restore\|logout` | Optional Garmin Connect web sign-in (unofficial, see below). |
+| `fitvault ai [list\|add\|remove\|show] [<app>]` | Connect FitVault to AI apps (see below). |
 | `fitvault db path` | Print the database path. |
 
 The API key is read from, in order: `--key-file`, `GARMIN_PERSONAL_API_KEY`, the Keychain (`fitvault key set`), then `~/.config/garmin/connect-personal-api-key`.
 
-## Claude integration (MCP)
+## AI apps (MCP)
 
-`fitvault-mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io) server that talks to Claude over stdio. It does not open a network port. When Claude calls a tool, the result becomes part of your conversation and is sent to Anthropic like anything else you type.
+`fitvault-mcp` is a local [Model Context Protocol](https://modelcontextprotocol.io) server. AI apps on your Mac start it themselves and talk to it over stdio; it does not open a network port. When an app calls a tool, the result becomes part of your conversation and is sent to that app's provider (Anthropic, OpenAI, Google, xAI…) like anything else you type.
 
-```sh
-swift build -c release
-cp .build/release/fitvault-mcp ~/.local/bin/
-```
-
-Claude Code:
+Connect an app in one click from Settings > AI apps in the menu bar app, or from a terminal:
 
 ```sh
-claude mcp add --scope user fitvault -- ~/.local/bin/fitvault-mcp
+fitvault ai                 # list apps and whether they are connected
+fitvault ai add codex       # connect one
+fitvault ai remove codex    # disconnect it
+fitvault ai show zed        # print the config to add it by hand
 ```
 
-Claude Desktop, in `~/Library/Application Support/Claude/claude_desktop_config.json`:
+| App | `fitvault ai add` | What FitVault changes |
+| --- | --- | --- |
+| Claude Desktop | `claude-desktop` | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Claude Code | `claude-code` | Runs `claude mcp add --scope user` |
+| Codex (in the ChatGPT desktop app, or the CLI) | `codex` | Runs `codex mcp add` (the copy inside ChatGPT.app works), which writes `~/.codex/config.toml` |
+| Gemini CLI | `gemini` | `~/.gemini/settings.json` |
+| Antigravity (CLI and IDE) | `antigravity` | `~/.gemini/config/mcp_config.json` |
+| Grok CLI | `grok` | Runs `grok mcp add` |
+| VS Code (GitHub Copilot) | `vscode` | Opens VS Code's own install prompt |
+| Cursor | `cursor` | `~/.cursor/mcp.json` |
+| Windsurf | `windsurf` | `~/.codeium/windsurf/mcp_config.json` |
+| LM Studio | `lm-studio` | Opens LM Studio's own install prompt |
+| Zed | `zed` | Nothing: `fitvault ai show zed` prints the config to paste |
+
+Config files are backed up next to the original (`*.bak-fitvault-YYYYMMDD-HHMMSS`) before they change, other servers and settings are kept, and a file that isn't plain JSON is never rewritten. Apps are pointed at `fitvault-mcp` inside FitVault.app, so updates cover them. `fitvault ai show other` prints a config for any other app that can run a local MCP server:
 
 ```json
 {
   "mcpServers": {
-    "fitvault": { "command": "/Users/you/.local/bin/fitvault-mcp" }
+    "fitvault": { "command": "/Applications/FitVault.app/Contents/MacOS/fitvault-mcp" }
   }
 }
 ```
 
-Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `activity_fit`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+Apps whose chats run in the cloud (claude.ai, chatgpt.com, regular chats in the ChatGPT desktop app, the Gemini app) can only reach MCP servers on the internet, so they can't use FitVault. In the ChatGPT desktop app, use a Codex chat. The `summary` export is a short report you can paste into them instead.
+
+Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `activity_fit`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `weekly_checkin`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
 
 `activity_fit` decodes the activity's original FIT file from the `activities` folder: session totals, laps, strength sets with rest and heart rate per set, splits, swim lengths, time in zones, events, devices, the workout followed and a downsampled time series with full-resolution statistics. It never calls Garmin. The answer is kept under about 60 KB by lowering the number of points. Ask for a window (`from_s`, `to_s`) or a few `fields` to get more detail.
 
-GPS positions are not shared with AI apps unless you turn on "Share GPS locations with AI apps" in Settings. While it is off, `activity_fit` leaves positions out, `run_sql` sees activity JSON in `raw_payload` without start and end coordinates, and queries that name the `main` schema or `sqlite_dbpage` are refused. The normalized tables have no coordinates.
+GPS positions are not shared with AI apps unless you turn on "Share GPS locations with AI apps" in Settings > AI apps. While it is off, `activity_fit` leaves positions out, `run_sql` sees activity JSON in `raw_payload` without start and end coordinates, and queries that name the `main` schema or `sqlite_dbpage` are refused. The normalized tables have no coordinates.
 
 Resources: `fitvault://schema` (tables, columns, units) and `fitvault://profile` (profile, goals, latest weight).
 
 Write tools only touch the coaching tables: `log_meal`, `log_strength`, `set_goal`, `plan_training`, `update_training`, `plan_meals`, `save_grocery_list`, `add_note` and `delete_entry`. Garmin data is never modified.
 
-Prompts: `weekly_checkin` reviews the last full week against your goals and proposes next week; `daily_log` turns a free-form description of your day into meal and lift entries.
+Prompts: `weekly_checkin` reviews the last full week against your goals and proposes next week; `daily_log` turns a free-form description of your day into meal and lift entries. Apps that don't show MCP prompts, such as Codex, get the same check-in steps from the `weekly_checkin` tool.
 
 ## Exports
 

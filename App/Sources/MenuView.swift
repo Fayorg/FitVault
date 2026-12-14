@@ -208,6 +208,11 @@ struct MenuView: View {
             menuButton("Open data folder", systemImage: "folder") {
                 model.openDataFolder()
             }
+            menuButton("Connect AI apps…", systemImage: "sparkles") {
+                UserDefaults.standard.set(SettingsView.aiAppsTab, forKey: SettingsView.tabKey)
+                openSettings()
+                NSApp.activate(ignoringOtherApps: true)
+            }
             menuButton("Settings…", systemImage: "gearshape") {
                 openSettings()
                 NSApp.activate(ignoringOtherApps: true)
