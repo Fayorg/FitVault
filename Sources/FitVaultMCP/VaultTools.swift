@@ -90,6 +90,7 @@ public struct VaultTools: Sendable {
         case "nutrition_log": return try await nutritionLog(arguments)
         case "strength_log": return try await strengthLog(arguments)
         case "coaching_context": return try await coachingContext()
+        case "weekly_checkin": return try weeklyCheckin(arguments)
         case "describe_schema": return try await describeSchema()
         case "run_sql": return try await runSQL(arguments)
         case "log_meal": return try await logMeal(arguments)
@@ -132,6 +133,15 @@ public struct VaultTools: Sendable {
             }
             return value
         }
+    }
+
+    func weeklyCheckin(_ arguments: Arguments) throws -> Value {
+        let start = try Prompts.weekStart(try arguments.date("week_start", today: today)?.description, today: today)
+        return .object([
+            "week_start": .string(start.description),
+            "week_end": .string(start.adding(days: 6).description),
+            "instructions": .string(Prompts.weeklyCheckin(start: start)),
+        ])
     }
 
     public func resource(_ uri: String) async throws -> String {

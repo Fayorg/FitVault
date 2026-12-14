@@ -9,6 +9,7 @@ public enum FitVaultServer {
     Read tools never change anything. Write tools only touch coaching tables (goals, training and meal plans, grocery lists, notes, meal and strength logs); Garmin data is read-only. Bodyweight and height are logged by the user in Garmin Connect and arrive with the next sync.
     Use run_sql with describe_schema for anything the other tools don't cover.
     For laps, sets, splits and second-by-second data of one activity, call activity_fit.
+    For a weekly check-in, call weekly_checkin first and follow its steps.
     """
 
     public static let resources = [

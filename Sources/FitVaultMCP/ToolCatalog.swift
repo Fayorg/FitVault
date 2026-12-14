@@ -127,6 +127,13 @@ enum ToolCatalog {
             annotations: read
         ),
         Tool(
+            name: "weekly_checkin",
+            title: "Weekly check-in steps",
+            description: "Step-by-step instructions for the user's weekly check-in: what to review from the past week and how to plan the next one. Call this first when the user asks for a weekly check-in or review, then follow the steps.",
+            inputSchema: Schema.object(["week_start": Schema.date("Monday of the week to review (default: the last full week)")]),
+            annotations: read
+        ),
+        Tool(
             name: "describe_schema",
             title: "Describe schema",
             description: "Tables, views and columns in the vault, with units. Use before run_sql.",
