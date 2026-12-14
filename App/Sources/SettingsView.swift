@@ -5,20 +5,31 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    static let tabKey = "settingsTab"
+    static let aiAppsTab = "ai-apps"
+
+    @AppStorage(SettingsView.tabKey) private var tab = "general"
+
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag("general")
             DataSettings()
                 .tabItem { Label("Data", systemImage: "externaldrive") }
+                .tag("data")
             ConnectWebSettings()
                 .tabItem { Label("Connect web", systemImage: "globe") }
+                .tag("connect-web")
             BackupSettings()
                 .tabItem { Label("Backups", systemImage: "clock.arrow.circlepath") }
-            ClaudeSettings()
-                .tabItem { Label("Claude", systemImage: "sparkles") }
+                .tag("backups")
+            AIAppsSettings()
+                .tabItem { Label("AI apps", systemImage: "sparkles") }
+                .tag(SettingsView.aiAppsTab)
             UpdateSettings()
                 .tabItem { Label("Updates", systemImage: "arrow.down.circle") }
+                .tag("updates")
         }
         .frame(width: 520)
         .bringToFront()
@@ -477,169 +488,6 @@ struct BackupSettings: View {
             return
         }
         model.update { $0.backupFolder = url.path }
-    }
-}
-
-struct ClaudeSettings: View {
-    @Environment(AppModel.self) private var model
-    @State private var proposal: Proposal?
-    @State private var message: String?
-    @State private var copied = false
-    @State private var cliTarget = CommandLineTool.installedTarget()
-
-    struct Proposal: Identifiable {
-        let id = UUID()
-        let current: String
-        let proposed: String
-    }
-
-    var connected: Bool {
-        guard let path = model.mcpExecutablePath else {
-            return false
-        }
-        return ClaudeDesktop.configuredCommand() == path
-    }
-
-    var body: some View {
-        Form {
-            AIPrivacySection()
-            Section("Claude Desktop") {
-                LabeledContent("Status") {
-                    if connected {
-                        Label("Connected", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else if let command = ClaudeDesktop.configuredCommand() {
-                        Text("Uses \(command)")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Not connected")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                HStack {
-                    Spacer()
-                    Button(connected ? "Reconnect…" : "Connect to Claude Desktop…") {
-                        prepare()
-                    }
-                    .disabled(model.mcpExecutablePath == nil)
-                }
-                Text("Adds FitVault to Claude Desktop's MCP servers. Your current config is backed up first. Restart Claude Desktop afterwards.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let message {
-                    Text(message)
-                        .font(.caption)
-                }
-            }
-            Section("Claude Code") {
-                if let path = model.mcpExecutablePath {
-                    Text(ClaudeCode.addCommand(executable: path))
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    HStack {
-                        Spacer()
-                        Button(copied ? "Copied" : "Copy command") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(ClaudeCode.addCommand(executable: path), forType: .string)
-                            copied = true
-                        }
-                    }
-                }
-            }
-            Section("Command-line tool") {
-                LabeledContent("fitvault") {
-                    Text(cliTarget == model.cliExecutablePath ? "Installed in ~/.local/bin" : "Not linked to this app")
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Spacer()
-                    Button("Install in ~/.local/bin") {
-                        guard let path = model.cliExecutablePath else { return }
-                        do {
-                            try CommandLineTool.install(pointingTo: path)
-                            cliTarget = CommandLineTool.installedTarget()
-                        } catch {
-                            message = error.localizedDescription
-                        }
-                    }
-                    .disabled(model.cliExecutablePath == nil || cliTarget == model.cliExecutablePath)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .sheet(item: $proposal) { proposal in
-            ConfigDiffView(proposal: proposal) { approved in
-                self.proposal = nil
-                guard approved else { return }
-                do {
-                    let backup = try ClaudeDesktop.apply(proposal.proposed)
-                    message = backup.map { "Connected. Backup saved as \($0.lastPathComponent). Restart Claude Desktop." } ?? "Connected. Restart Claude Desktop."
-                } catch {
-                    message = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    func prepare() {
-        guard let path = model.mcpExecutablePath else {
-            return
-        }
-        do {
-            proposal = Proposal(current: ClaudeDesktop.currentText(), proposed: try ClaudeDesktop.proposedText(command: path))
-        } catch {
-            message = "Claude Desktop's config isn't valid JSON, so FitVault won't change it: \(error.localizedDescription)"
-        }
-    }
-}
-
-struct ConfigDiffView: View {
-    let proposal: ClaudeSettings.Proposal
-    let completion: (Bool) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Update Claude Desktop's configuration?")
-                .font(.headline)
-            Text(ClaudeDesktop.configURL.path)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(alignment: .top, spacing: 12) {
-                pane("Current", proposal.current)
-                pane("New", proposal.proposed)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    completion(false)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button("Back up and update") {
-                    completion(true)
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 720, height: 420)
-    }
-
-    func pane(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-            ScrollView {
-                Text(text)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            }
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-        }
     }
 }
 
