@@ -45,6 +45,9 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: model.menuBarSymbol)
             .task {
+                if AppLocation.offerMoveAtLaunch() {
+                    return
+                }
                 await model.start()
                 if model.needsOnboarding {
                     openWindow(id: "onboarding")

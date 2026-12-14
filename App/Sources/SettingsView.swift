@@ -48,6 +48,7 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
+            AppLocationSection()
             Section {
                 Toggle("Open FitVault at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, newValue in
