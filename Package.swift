@@ -9,8 +9,10 @@ let package = Package(
     products: [
         .library(name: "FitVaultCore", targets: ["FitVaultCore"]),
         .library(name: "FitVaultMCP", targets: ["FitVaultMCP"]),
+        .library(name: "FitVaultLive", targets: ["FitVaultLive"]),
         .executable(name: "fitvault", targets: ["fitvault"]),
         .executable(name: "fitvault-mcp", targets: ["fitvault-mcp"]),
+        .executable(name: "fitvault-watch", targets: ["fitvault-watch"]),
     ],
     dependencies: [
         .package(url: "https://github.com/Fayorg/swift-garmin-personal-api.git", from: "0.1.0"),
@@ -35,6 +37,11 @@ let package = Package(
                 .product(name: "MCP", package: "swift-sdk"),
             ]
         ),
+        .target(name: "FitVaultLive"),
+        .executableTarget(
+            name: "fitvault-watch",
+            dependencies: ["FitVaultLive"]
+        ),
         .executableTarget(
             name: "fitvault-mcp",
             dependencies: ["FitVaultMCP"]
@@ -53,6 +60,10 @@ let package = Package(
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
+        ),
+        .testTarget(
+            name: "FitVaultLiveTests",
+            dependencies: ["FitVaultLive"]
         ),
         .testTarget(
             name: "FitVaultMCPTests",
