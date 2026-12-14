@@ -51,6 +51,7 @@ public struct Settings: Codable, Sendable, Hashable {
     public var watchConnection: Bool
     public var watchIdentifier: String?
     public var watchName: String?
+    public var watchPairing: Bool
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -65,7 +66,8 @@ public struct Settings: Codable, Sendable, Hashable {
         apiKeyExpiry: CalendarDate? = nil,
         watchConnection: Bool = false,
         watchIdentifier: String? = nil,
-        watchName: String? = nil
+        watchName: String? = nil,
+        watchPairing: Bool = false
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -80,6 +82,7 @@ public struct Settings: Codable, Sendable, Hashable {
         self.watchConnection = watchConnection
         self.watchIdentifier = watchIdentifier
         self.watchName = watchName
+        self.watchPairing = watchPairing
     }
 
     public init(from decoder: any Decoder) throws {
@@ -98,6 +101,7 @@ public struct Settings: Codable, Sendable, Hashable {
         watchConnection = try container.decodeIfPresent(Bool.self, forKey: .watchConnection) ?? defaults.watchConnection
         watchIdentifier = try container.decodeIfPresent(String.self, forKey: .watchIdentifier)
         watchName = try container.decodeIfPresent(String.self, forKey: .watchName)
+        watchPairing = try container.decodeIfPresent(Bool.self, forKey: .watchPairing) ?? defaults.watchPairing
     }
 
     public func isEnabled(_ dataset: Dataset) -> Bool {

@@ -7,9 +7,12 @@ struct WatchEventTests {
     @Test("Events survive a round trip through a single JSON line", arguments: [
         WatchEvent.status(.waiting),
         .status(.connected),
-        .sensor(id: UUID(uuidString: "4D6EC6FB-07CC-9E61-BD59-195E282CA847")!, name: "Test Watch"),
+        .status(.sampling),
+        .sensor(id: UUID(uuidString: "7A1C2E44-5B0D-4F3A-9E61-0C8D2B7F1A93")!, name: "Test Watch"),
         .heartRate(64),
         .heartRate(nil),
+        .reading(WatchReading(.bodyBattery, 75)),
+        .pairing(.refused),
     ])
     func roundTrip(event: WatchEvent) throws {
         let line = try event.line()

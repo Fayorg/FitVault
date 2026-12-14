@@ -235,7 +235,7 @@ struct WatchSettings: View {
                             LabeledContent(name) {
                                 Text(statusText)
                                     .monospacedDigit()
-                                    .foregroundStyle(watch.isConnected ? Color.green : Color.secondary)
+                                    .foregroundStyle(watch.isConnected || watch.isSampling ? Color.green : Color.secondary)
                             }
                             HStack {
                                 Spacer()
@@ -260,9 +260,26 @@ struct WatchSettings: View {
                         }
                     }
                 }
+                if model.settings.watchName != nil {
+                    Section("Pairing") {
+                        Toggle("Pair this Mac with the watch", isOn: Binding(
+                            get: { model.settings.watchPairing },
+                            set: { value in model.update { $0.watchPairing = value } }
+                        ))
+                        Text("For Garmin watches. Adds stress, Body Battery, respiration, steps, calories and floors while the watch broadcasts. When your iPhone isn't connected to the watch, FitVault also reads them every 30 seconds without the broadcast, holding the connection for about a second so your iPhone can always get back in.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text("The first time, macOS shows a pairing code: check it matches the watch and accept it on both. This uses Garmin's private protocol, which a watch update could break. To undo, turn this off and remove the watch under System Settings > Bluetooth.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if model.settings.watchPairing {
+                            pairingStatus
+                        }
+                    }
+                }
                 Section("On the watch") {
                     Text("Start Broadcast Heart Rate on the watch. On most Garmin watches it's under Sensors & Accessories > Wrist Heart Rate. You can also turn on heart rate broadcasting in an activity's settings so it starts with the activity.")
-                    Text("Do this each time you want live heart rate here: the watch stops broadcasting when you press STOP, and broadcasting uses more battery. FitVault remembers your watch and connects on its own whenever it sees the broadcast.")
+                    Text("Do this each time you want live data here: the watch stops broadcasting when you press STOP, and broadcasting uses more battery. FitVault remembers your watch and connects on its own whenever it sees the broadcast.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -271,10 +288,37 @@ struct WatchSettings: View {
         .formStyle(.grouped)
     }
 
+    @ViewBuilder
+    var pairingStatus: some View {
+        switch watch.pairing {
+        case .requesting:
+            Label("Accept the pairing code on the Mac and on the watch.", systemImage: "lock.open")
+                .foregroundStyle(.orange)
+        case .paired:
+            Label("Paired", systemImage: "checkmark.circle")
+                .foregroundStyle(.green)
+        case .refused:
+            HStack {
+                Text("Pairing didn't finish. If the watch was reset or paired again, remove it under System Settings > Bluetooth first.")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Try again") {
+                    watch.retryPairing()
+                }
+            }
+        case nil:
+            Text("Pairs the next time the watch is reachable.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
     var statusText: String {
         switch watch.status {
         case .connected:
             return watch.heartRate.map { "Connected · \($0) bpm" } ?? "Connected"
+        case .sampling:
+            return watch.heartRate.map { "Every 30 s · \($0) bpm" } ?? "Reading every 30 s"
         case .connecting:
             return "Connecting…"
         default:

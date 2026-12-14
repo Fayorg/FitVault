@@ -123,7 +123,12 @@ final class AppModel {
     }
 
     func configureWatch() {
-        watch.configure(enabled: settings.watchConnection, identifier: settings.watchIdentifier, name: settings.watchName)
+        watch.configure(
+            enabled: settings.watchConnection,
+            identifier: settings.watchIdentifier,
+            name: settings.watchName,
+            pairing: settings.watchPairing
+        )
     }
 
     func useWatch(_ sensor: WatchConnection.Sensor) {
@@ -137,6 +142,7 @@ final class AppModel {
         update {
             $0.watchIdentifier = nil
             $0.watchName = nil
+            $0.watchPairing = false
         }
     }
 

@@ -55,9 +55,9 @@ struct MenuBarLabel: View {
 
     @ViewBuilder
     var label: some View {
-        if model.watch.isConnected {
+        if model.watch.showsHeartRate {
             HStack(spacing: 3) {
-                Image(systemName: "heart.fill")
+                Image(systemName: model.watch.isConnected ? "heart.fill" : "heart")
                 Text(model.watch.heartRate.map(String.init) ?? "--")
                     .monospacedDigit()
             }

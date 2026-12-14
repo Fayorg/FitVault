@@ -17,7 +17,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 
 - syncs in the background (every 3 hours by default, after waking from sleep, and when the network comes back);
 - shows your 7-day weight trend, last night's sleep, HRV status, resting heart rate and what you logged eating today;
-- shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth (see below);
+- shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth, and more live metrics from a paired Garmin watch (see below);
 - makes a verified backup once a day;
 - exports any date range from the Export window;
 - connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it;
@@ -34,6 +34,18 @@ Turn on Settings > Watch > Connect to my watch, start Broadcast Heart Rate on th
 - The broadcast runs until you press STOP on the watch and uses more battery. An activity's settings can start it automatically with the activity.
 - Readings stay on your Mac and are not saved.
 - macOS doesn't deliver Bluetooth data to menu bar apps in the background, so the bundled `fitvault-watch` helper talks to the watch and passes the readings to the app. It quits when FitVault quits.
+
+#### Pairing a Garmin watch
+
+Settings > Watch > Pair this Mac with the watch (off by default) lets FitVault read more from a Garmin watch through Garmin's private Bluetooth protocol, the one Garmin Connect uses:
+
+- While the watch broadcasts, the menu also shows stress, Body Battery, respiration, steps, calories and floors, live.
+- While your phone isn't connected to the watch (Bluetooth off, or the phone in another room), FitVault reads the same values every 30 seconds without the broadcast. Each read holds the connection for about a second, so the phone can always get back in. The menu bar shows an outlined ♥ for these readings.
+- While the phone is connected and the watch isn't broadcasting, there is nothing to read: the watch doesn't accept a second connection then.
+- The first time, macOS shows a pairing code. Check it matches the watch and accept it on both. The phone stays paired.
+- To undo, turn the setting off and remove the watch under System Settings > Bluetooth.
+
+Tested with a Descent G1 Solar. The protocol is undocumented, so a watch update could break it.
 
 ## Command-line tool
 
