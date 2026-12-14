@@ -106,7 +106,7 @@ public struct Vault: Sendable {
         let name = try? reader.read { db in
             try String.fetchOne(
                 db,
-                sql: "SELECT json_extract(body, '$.displayName') FROM raw_payload WHERE dataset = 'profile' ORDER BY fetched_at DESC LIMIT 1"
+                sql: "SELECT json_extract(CAST(body AS TEXT), '$.displayName') FROM raw_payload WHERE dataset = 'profile' ORDER BY fetched_at DESC LIMIT 1"
             )
         }
         return name ?? nil
@@ -160,7 +160,7 @@ public struct VaultStatus: Sendable {
     public let lastRun: LastRun?
 
     public static let summaryTables = [
-        "daily_summary", "sleep", "hrv", "weight", "vo2max", "heart_rate_daily",
+        "daily_summary", "sleep", "hrv", "weight", "vo2max", "heart_rate_daily", "steps_interval",
         "activity", "exercise_set", "workout_step", "nutrition_daily", "profile",
         "meal_log", "strength_log", "goal", "training_plan",
     ]

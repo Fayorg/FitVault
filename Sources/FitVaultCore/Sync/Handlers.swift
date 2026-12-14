@@ -30,6 +30,7 @@ struct PerDayHandler: Sendable {
     let fetch: @Sendable (any GarminDataSource, CalendarDate) async throws -> RawResponse
     let isMeaningful: @Sendable (JSONValue) -> Bool
     let normalize: @Sendable (Database, CalendarDate, JSONValue) throws -> Int
+    var keepsEarlierData = false
 }
 
 struct ReferenceHandler: Sendable {
@@ -180,10 +181,9 @@ enum Handlers {
         case .stepsIntraday:
             return PerDayHandler(
                 fetch: { try await $0.fetch(ConnectWebEndpoints.dailySummaryChart(on: $1)) },
-                isMeaningful: { json in
-                    (json.arrayValue ?? []).contains { positive($0.number("steps")) || positive($0.number("pushes")) }
-                },
-                normalize: { _, _, _ in 0 }
+                isMeaningful: Normalize.hasSteps,
+                normalize: Normalize.stepsIntraday,
+                keepsEarlierData: true
             )
         default:
             return nil

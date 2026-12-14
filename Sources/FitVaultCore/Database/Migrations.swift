@@ -10,8 +10,27 @@ enum Migrations {
             try db.execute(sql: coachSchema)
             try db.execute(sql: views)
         }
+        migrator.registerMigration("v2-steps-interval") { db in
+            try db.execute(sql: stepsIntervalSchema)
+        }
         return migrator
     }
+
+    static let stepsIntervalSchema = """
+    CREATE TABLE steps_interval (
+        date TEXT NOT NULL,
+        start_gmt TEXT NOT NULL,
+        end_gmt TEXT NOT NULL,
+        start_local TEXT NOT NULL,
+        end_local TEXT NOT NULL,
+        steps INTEGER NOT NULL,
+        pushes INTEGER,
+        activity_level TEXT,
+        activity_level_constant INTEGER,
+        PRIMARY KEY (date, start_gmt)
+    );
+    CREATE INDEX steps_interval_start_gmt ON steps_interval(start_gmt);
+    """
 
     static let rawSchema = """
     CREATE TABLE raw_payload (

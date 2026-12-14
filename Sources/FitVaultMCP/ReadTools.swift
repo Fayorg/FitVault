@@ -10,7 +10,10 @@ extension VaultTools {
         let zone = timeZone.identifier
         return try await reader.read { db in
             var coverage: [String: Value] = [:]
-            for table in ["daily_summary", "sleep", "hrv", "weight", "heart_rate_daily", "vo2max", "activity", "meal_log", "strength_log", "training_plan"] {
+            for table in ["daily_summary", "sleep", "hrv", "weight", "heart_rate_daily", "steps_interval", "vo2max", "activity", "meal_log", "strength_log", "training_plan"] {
+                guard try db.tableExists(table) else {
+                    continue
+                }
                 coverage[table] = try Output.record(db, "SELECT COUNT(*) AS rows, MIN(date) AS first, MAX(date) AS last FROM \(table)")
             }
             return [
@@ -201,6 +204,7 @@ extension VaultTools {
         "units": "kg, kcal, meters, seconds, ms for HRV; _h and _min columns are hours and minutes. Dates are local YYYY-MM-DD.",
         "layers": "raw_payload keeps the original Garmin JSON (dataset, key, date, body). Normalized tables hold the common fields. goal, training_plan, meal_plan, grocery_list, note, meal_log and strength_log are coaching tables written through the tools.",
         "views": "v_weight_daily: last weigh-in per day with a 7-day average. v_nutrition_daily: meal_log plus Garmin food logs per day. v_week: Monday-to-Sunday weekly rollup.",
+        "steps_interval": "15-minute step buckets from Garmin Connect web (unofficial, only filled when the user turned it on). date is the local day; sum steps by date to match daily_summary.steps. Around DST changes Garmin's adjacent days can share an hour of buckets, so sum per date, not across a GMT range spanning two days. Days Garmin returned no steps for (including older days it had archived) have no rows; their raw JSON is in raw_payload with dataset 'stepsIntraday'.",
     ]
 
     func describeSchema() async throws -> Value {

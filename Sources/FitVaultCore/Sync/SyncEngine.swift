@@ -461,13 +461,19 @@ public final class SyncEngine: Sendable {
             return ChunkOutcome()
         }
         let json = try? JSONValue(data: raw.data)
+        let meaningful = json.map(handler.isMeaningful) ?? false
         let records = try await database.writer.write { db -> Int in
+            if handler.keepsEarlierData, !meaningful,
+               let stored = try Data.fetchOne(db, sql: "SELECT body FROM raw_payload WHERE dataset = ? AND key = ?", arguments: [dataset.rawValue, day.description]),
+               let earlier = try? JSONValue(data: stored), handler.isMeaningful(earlier) {
+                return 0
+            }
             try db.storeRaw(dataset: dataset.rawValue, key: day.description, date: day.description, status: raw.status, body: raw.data, fetchedAt: raw.fetchedAt)
             guard let json else { return 0 }
             return try handler.normalize(db, day, json)
         }
         var outcome = ChunkOutcome(records: records)
-        if let json, handler.isMeaningful(json) {
+        if meaningful {
             outcome.dates = [day]
         }
         return outcome
