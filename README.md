@@ -19,7 +19,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - shows your 7-day weight trend, last night's sleep, HRV status, resting heart rate and what you logged eating today;
 - makes a verified backup once a day;
 - exports any date range from the Export window;
-- connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it;
+- connects Claude Desktop and Claude Code to the bundled `fitvault-mcp` from Settings > Claude, showing the config change before writing it, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
 - reminds you before the API key expires and notifies you when syncing keeps failing.
 
@@ -42,6 +42,8 @@ swift build -c release
 | `fitvault sync --dataset sleep --dataset weight` | Only sync some datasets. |
 | `fitvault status` | Show where your data starts, per-dataset progress and row counts. |
 | `fitvault export --format csv\|json\|raw\|sqlite\|fit\|summary [--from] [--to] [--out]` | Export the vault (see below). |
+| `fitvault fit <id> [--section laps] [--max-points 300] [--from 600] [--to 1200] [--field heart_rate] [--gps]` | Decode an activity's original FIT file and print what `activity_fit` returns. `--messages` prints every decoded message instead. |
+| `fitvault fit --check-all` | Decode every stored activity file and print counts only: files that failed, checksum mismatches and messages by type. |
 | `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
 | `fitvault db path` | Print the database path. |
@@ -73,7 +75,11 @@ Claude Desktop, in `~/Library/Application Support/Claude/claude_desktop_config.j
 }
 ```
 
-Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `activity_fit`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+
+`activity_fit` decodes the activity's original FIT file from the `activities` folder: session totals, laps, strength sets with rest and heart rate per set, splits, swim lengths, time in zones, events, devices, the workout followed and a downsampled time series with full-resolution statistics. It never calls Garmin. The answer is kept under about 60 KB by lowering the number of points. Ask for a window (`from_s`, `to_s`) or a few `fields` to get more detail.
+
+GPS positions are not shared with AI apps unless you turn on "Share GPS locations with AI apps" in Settings. While it is off, `activity_fit` leaves positions out, `run_sql` sees activity JSON in `raw_payload` without start and end coordinates, and queries that name the `main` schema or `sqlite_dbpage` are refused. The normalized tables have no coordinates.
 
 Resources: `fitvault://schema` (tables, columns, units) and `fitvault://profile` (profile, goals, latest weight).
 
@@ -103,7 +109,7 @@ Prompts: `weekly_checkin` reviews the last full week against your goals and prop
 Everything is stored in `~/Library/Application Support/FitVault` (override with `--home` or `FITVAULT_HOME`):
 
 - `fitvault.sqlite`: the vault (SQLite, WAL mode)
-- `activities/<id>.zip`: original FIT files
+- `activities/<id>.zip`: original FIT files, decoded on demand by `activity_fit` and `fitvault fit`
 - `settings.json`, `token.json` (access token cache, mode 0600), `sync.lock`
 
 The database has three layers:
