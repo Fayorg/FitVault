@@ -27,3 +27,36 @@ struct AppLocationSection: View {
         }
     }
 }
+
+struct UninstallSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var working = false
+
+    var body: some View {
+        Section {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Uninstall FitVault")
+                    Text("Removes the app, its login item, its AI app connections and the fitvault command. Your data stays unless you choose to remove it too.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("Uninstall…") {
+                    working = true
+                    Task {
+                        await Uninstaller.confirmAndRun(model: model)
+                        working = false
+                    }
+                }
+                .disabled(model.syncing || working)
+            }
+            if model.syncing {
+                Text("Available when the current sync finishes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}

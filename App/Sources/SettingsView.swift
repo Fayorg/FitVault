@@ -104,6 +104,7 @@ struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            UninstallSection()
         }
         .formStyle(.grouped)
         .onAppear {
