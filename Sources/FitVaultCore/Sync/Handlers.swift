@@ -1,4 +1,5 @@
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
 
@@ -7,6 +8,12 @@ public protocol GarminDataSource: Sendable {
 }
 
 extension GarminPersonalAPIClient: GarminDataSource {
+    public func fetch<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
+        try await sendRaw(endpoint)
+    }
+}
+
+extension ConnectWebClient: GarminDataSource {
     public func fetch<Response: Sendable>(_ endpoint: Endpoint<Response>) async throws -> RawResponse {
         try await sendRaw(endpoint)
     }
@@ -168,6 +175,14 @@ enum Handlers {
             return PerDayHandler(
                 fetch: { try await $0.fetch(.menstrualCycleSummary(on: $1)) },
                 isMeaningful: { !$0.isEmptyPayload },
+                normalize: { _, _, _ in 0 }
+            )
+        case .stepsIntraday:
+            return PerDayHandler(
+                fetch: { try await $0.fetch(ConnectWebEndpoints.dailySummaryChart(on: $1)) },
+                isMeaningful: { json in
+                    (json.arrayValue ?? []).contains { positive($0.number("steps")) || positive($0.number("pushes")) }
+                },
                 normalize: { _, _, _ in 0 }
             )
         default:

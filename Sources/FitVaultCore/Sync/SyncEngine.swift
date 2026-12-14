@@ -1,4 +1,5 @@
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
 
@@ -76,11 +77,30 @@ public final class SyncEngine: Sendable {
     public let database: AppDatabase
     public let paths: Paths
     public let settings: Settings
-    let source: any GarminDataSource
+    let sources: [DataSourceKind: any GarminDataSource]
+    let unavailable: [DataSourceKind: String]
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
 
     public init(
+        database: AppDatabase,
+        sources: [DataSourceKind: any GarminDataSource],
+        unavailable: [DataSourceKind: String] = [:],
+        paths: Paths,
+        settings: Settings,
+        timeZone: TimeZone = .current,
+        clock: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.database = database
+        self.sources = sources
+        self.unavailable = unavailable
+        self.paths = paths
+        self.settings = settings
+        self.timeZone = timeZone
+        self.clock = clock
+    }
+
+    public convenience init(
         database: AppDatabase,
         source: any GarminDataSource,
         paths: Paths,
@@ -88,12 +108,7 @@ public final class SyncEngine: Sendable {
         timeZone: TimeZone = .current,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
-        self.database = database
-        self.source = source
-        self.paths = paths
-        self.settings = settings
-        self.timeZone = timeZone
-        self.clock = clock
+        self.init(database: database, sources: [.personalAPI: source], paths: paths, settings: settings, timeZone: timeZone, clock: clock)
     }
 
     public func run(_ options: SyncOptions = SyncOptions(), onEvent: @escaping @Sendable (SyncEvent) -> Void = { _ in }) async throws -> SyncReport {
@@ -109,16 +124,23 @@ public final class SyncEngine: Sendable {
         let lock = try SyncLock(url: paths.syncLock)
         defer { withExtendedLifetime(lock) {} }
         let states = try await database.writer.read { try SyncState.all($0) }
-        let pending = datasets.contains { $0.kind != .reference && states[$0.rawValue]?.backfillDone != true }
+        let pending = datasets.contains { sources[$0.source] != nil && $0.kind != .reference && states[$0.rawValue]?.backfillDone != true }
         let mode: SyncMode = options.backfill && pending ? .backfill : .incremental
-        let counting = CountingSource(base: source)
+        let counters = sources.mapValues { CountingSource(base: $0) }
         var report = SyncReport(mode: mode, startedAt: clock(), finishedAt: clock(), requests: 0, records: 0, failures: [:], aborted: nil)
+        var stopped: [DataSourceKind: String] = [:]
         onEvent(.started(mode: mode, datasets: datasets))
 
         for dataset in datasets {
             if Task.isCancelled {
                 report.aborted = "Cancelled"
                 break
+            }
+            guard let counting = counters[dataset.source], stopped[dataset.source] == nil else {
+                let reason = stopped[dataset.source] ?? unavailable[dataset.source] ?? "\(dataset.source.title) is not set up."
+                report.skipped[dataset] = reason
+                onEvent(.datasetSkipped(dataset, reason: reason))
+                continue
             }
             onEvent(.datasetStarted(dataset))
             let before = counting.counter.current
@@ -141,13 +163,17 @@ public final class SyncEngine: Sendable {
                 report.failures[dataset] = message
                 onEvent(.datasetFailed(dataset, message: message))
                 if Self.isFatal(error) {
-                    report.aborted = message
-                    break
+                    stopped[dataset.source] = message
+                    if dataset.source == .personalAPI {
+                        report.aborted = message
+                    } else {
+                        report.sourceErrors[dataset.source] = message
+                    }
                 }
             }
         }
 
-        report.requests = counting.counter.current
+        report.requests = counters.values.reduce(0) { $0 + $1.counter.current }
         report.finishedAt = clock()
         let finished = report
         try? await database.writer.write { db in
@@ -171,6 +197,9 @@ public final class SyncEngine: Sendable {
     }
 
     static func isFatal(_ error: any Error) -> Bool {
+        if error is ConnectWebError {
+            return true
+        }
         guard let error = error as? GarminAPIError else {
             return false
         }

@@ -99,7 +99,7 @@ public struct VaultStatus: Sendable {
 
     public func historyComplete(_ settings: Settings) -> Bool {
         Dataset.allCases.allSatisfy { dataset in
-            guard settings.isEnabled(dataset), dataset.kind != .reference else {
+            guard settings.isEnabled(dataset), dataset.kind != .reference, dataset.source == .personalAPI else {
                 return true
             }
             return states[dataset.rawValue]?.backfillDone == true

@@ -91,13 +91,23 @@ struct TestVault {
         clock.withValue { $0 = TestVault.noon(day) }
     }
 
-    func engine(_ source: MockSource, historyStart: String = "2006-01-01", settings: Settings = Settings()) -> SyncEngine {
+    func engine(
+        _ source: MockSource,
+        webSource: MockSource? = nil,
+        webEnabled: Bool? = nil,
+        historyStart: String = "2006-01-01",
+        settings: Settings = Settings()
+    ) -> SyncEngine {
         var settings = settings
         settings.historyStart = CalendarDate(historyStart)
+        settings.connectWebEnabled = webEnabled ?? (webSource != nil)
+        var sources: [DataSourceKind: any GarminDataSource] = [.personalAPI: source]
+        sources[.connectWeb] = webSource
         let clock = clock
         return SyncEngine(
             database: database,
-            source: source,
+            sources: sources,
+            unavailable: [.connectWeb: "Sign in to Garmin Connect."],
             paths: paths,
             settings: settings,
             timeZone: TimeZone(identifier: "UTC")!,
@@ -131,4 +141,30 @@ func dailySummaryItem(_ day: CalendarDate, meaningful: Bool) -> JSONValue {
         item["calories"] = ["burnedTotal": 2600, "burnedActive": 600, "burnedResting": 2000]
     }
     return .object(item)
+}
+
+func stepsChart(_ day: CalendarDate, offsetHours: Int = 1, steps: [Int]) -> JSONValue {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'.0'"
+    let start = day.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(TimeInterval(-offsetHours * 3600))
+    let entries: [JSONValue] = steps.enumerated().map { index, count in
+        let from = start.addingTimeInterval(TimeInterval(index * 900))
+        return [
+            "startGMT": .string(formatter.string(from: from)),
+            "endGMT": .string(formatter.string(from: from.addingTimeInterval(900))),
+            "steps": .number(Double(count)),
+            "pushes": 0,
+            "primaryActivityLevel": .string(count > 0 ? "active" : "sedentary"),
+            "activityLevelConstant": .bool(count == 0),
+        ]
+    }
+    return .array(entries)
+}
+
+func stepsChart(_ day: CalendarDate, offsetHours: Int = 1, total: Int, buckets: Int = 96) -> JSONValue {
+    let base = total / buckets
+    let steps = (0..<buckets).map { $0 == 0 ? base + total % buckets : base }
+    return stepsChart(day, offsetHours: offsetHours, steps: steps)
 }

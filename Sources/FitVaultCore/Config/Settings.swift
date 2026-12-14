@@ -49,6 +49,8 @@ public struct Settings: Codable, Sendable, Hashable {
     public var backupWeeklyRetention: Int
     public var apiKeyExpiry: CalendarDate?
     public var shareLocationWithAI: Bool
+    public var connectWebEnabled: Bool
+    public var connectWebRequestInterval: Double
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -61,7 +63,9 @@ public struct Settings: Codable, Sendable, Hashable {
         backupDailyRetention: Int = 14,
         backupWeeklyRetention: Int = 8,
         apiKeyExpiry: CalendarDate? = nil,
-        shareLocationWithAI: Bool = false
+        shareLocationWithAI: Bool = false,
+        connectWebEnabled: Bool = false,
+        connectWebRequestInterval: Double = 1
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -74,6 +78,8 @@ public struct Settings: Codable, Sendable, Hashable {
         self.backupWeeklyRetention = backupWeeklyRetention
         self.apiKeyExpiry = apiKeyExpiry
         self.shareLocationWithAI = shareLocationWithAI
+        self.connectWebEnabled = connectWebEnabled
+        self.connectWebRequestInterval = connectWebRequestInterval
     }
 
     public init(from decoder: any Decoder) throws {
@@ -90,10 +96,21 @@ public struct Settings: Codable, Sendable, Hashable {
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
         shareLocationWithAI = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithAI) ?? defaults.shareLocationWithAI
+        connectWebEnabled = try container.decodeIfPresent(Bool.self, forKey: .connectWebEnabled) ?? defaults.connectWebEnabled
+        connectWebRequestInterval = try container.decodeIfPresent(Double.self, forKey: .connectWebRequestInterval) ?? defaults.connectWebRequestInterval
+    }
+
+    public func isSourceEnabled(_ source: DataSourceKind) -> Bool {
+        switch source {
+        case .personalAPI:
+            return true
+        case .connectWeb:
+            return connectWebEnabled
+        }
     }
 
     public func isEnabled(_ dataset: Dataset) -> Bool {
-        datasetOverrides[dataset.rawValue] ?? dataset.enabledByDefault
+        isSourceEnabled(dataset.source) && (datasetOverrides[dataset.rawValue] ?? dataset.enabledByDefault)
     }
 
     public mutating func setHistory(_ choice: HistoryChoice, customStart: CalendarDate? = nil, today: CalendarDate = .today()) {

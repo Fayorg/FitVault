@@ -1,6 +1,18 @@
 import Foundation
 import GarminPersonalAPI
 
+public enum DataSourceKind: String, CaseIterable, Codable, Sendable {
+    case personalAPI
+    case connectWeb
+
+    public var title: String {
+        switch self {
+        case .personalAPI: return "Garmin Personal API"
+        case .connectWeb: return "Garmin Connect web (unofficial)"
+        }
+    }
+}
+
 public enum Dataset: String, CaseIterable, Codable, Sendable {
     case profile
     case activityTypes
@@ -23,6 +35,7 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
     case hrvReadings
     case nutrition
     case womensHealth
+    case stepsIntraday
 
     public enum Kind: Sendable, Equatable {
         case reference
@@ -43,10 +56,19 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
             return .range(maxDays: 28)
         case .hydration, .bodyBattery:
             return .range(maxDays: 31)
-        case .heartRate, .spo2, .hrvReadings, .nutrition, .womensHealth:
+        case .heartRate, .spo2, .hrvReadings, .nutrition, .womensHealth, .stepsIntraday:
             return .perDay
         case .activities:
             return .activities
+        }
+    }
+
+    public var source: DataSourceKind {
+        switch self {
+        case .stepsIntraday:
+            return .connectWeb
+        default:
+            return .personalAPI
         }
     }
 
@@ -82,12 +104,13 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
         case .hrvReadings: return "HRV readings (overnight)"
         case .nutrition: return "Nutrition (Garmin food log)"
         case .womensHealth: return "Women's health"
+        case .stepsIntraday: return "Steps (15-minute, Connect web)"
         }
     }
 
     public var isDeviceData: Bool {
         switch self {
-        case .sleep, .hrv, .vo2max, .steps, .stress, .bodyBattery, .wellnessActivities, .heartRate, .spo2, .hrvReadings:
+        case .sleep, .hrv, .vo2max, .steps, .stress, .bodyBattery, .wellnessActivities, .heartRate, .spo2, .hrvReadings, .stepsIntraday:
             return true
         default:
             return false
