@@ -4,12 +4,39 @@ A macOS menu bar app that keeps a local copy of your Garmin Connect data, expose
 
 Built on [swift-garmin-personal-api](https://github.com/Fayorg/swift-garmin-personal-api), an unofficial client. Not affiliated with Garmin.
 
-Work in progress: the sync core, the `fitvault` command-line tool, the `fitvault-mcp` server, exports, backups and a first version of the menu bar app are done. Signed releases with automatic updates are next.
+Work in progress: the sync core, the `fitvault` command-line tool, the `fitvault-mcp` server, exports, backups and the menu bar app work today. Releases are signed and notarized, and the app updates itself.
+
+## Install
+
+**[Download FitVault](https://fayorg.github.io/FitVault/download/)** for macOS 14 or later (Apple silicon and Intel).
+
+1. Open `FitVault-X.Y.Z.dmg` from your Downloads folder.
+2. Drag FitVault onto the Applications folder.
+3. Open FitVault from Applications. macOS asks once whether to open an app downloaded from the internet: click Open.
+4. FitVault asks for your Garmin Personal API key and how much history to download.
+
+If you open FitVault straight from the disk image or from Downloads, it offers to move itself to Applications and restarts from there. It needs to stay in one place so AI apps, the `fitvault` command and updates can find it.
+
+FitVault checks for updates once a day and offers to install them. Settings > Updates shows the version and has a Check now button.
+
+The download link always gets the newest release whose disk image is ready, so it keeps working while a new release is being built. Every version is also on the [releases page](https://github.com/Fayorg/FitVault/releases).
+
+### Uninstall
+
+Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. Tick the box in the confirmation to also move your data folder to the Trash and delete the saved Garmin key and Connect web sign-in from the Keychain. Backups in a folder you chose yourself are always kept. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
+
+By hand:
+
+1. Disconnect your AI apps in Settings > AI apps (or with `fitvault ai remove <app>`) and turn off Open FitVault at login.
+2. Quit FitVault and move it to the Trash.
+3. Delete `~/.local/bin/fitvault` if you installed the command.
+4. To remove your data too, delete `~/Library/Application Support/FitVault` and the `ch.eliebaier.fitvault` items in Keychain Access.
 
 ## Requirements
 
-- macOS 14 or later, Swift 6
+- macOS 14 or later
 - A Garmin Connect Personal API key
+- Swift 6, only to build from source
 
 ## Menu bar app
 
@@ -23,7 +50,8 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (also in the menu as Connect AI apps…), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
 - reminds you before the API key expires and notifies you when syncing keeps failing;
-- optionally signs in to Garmin Connect web for 15-minute steps (Settings > Connect web, unofficial, see below).
+- optionally signs in to Garmin Connect web for 15-minute steps (Settings > Connect web, unofficial, see below);
+- offers to move itself to Applications when opened from elsewhere, and uninstalls itself from Settings > General.
 
 The app and the command-line tool share the same vault. If both try to sync at once, the second one waits for the next run.
 
@@ -211,7 +239,7 @@ DEVELOPMENT_TEAM = YOURTEAMID
 
 The app checks this repository's GitHub releases once a day with [Sparkle](https://sparkle-project.org) and verifies each update's EdDSA signature before installing it. Development builds do not check for updates.
 
-Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Developer ID certificate, notarizes, staples, signs the update for Sparkle and publishes `FitVault-X.Y.Z.zip` and `appcast.xml` to a GitHub release. The tag must match `Vault.version`. The workflow needs these repository secrets:
+Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Developer ID certificate, notarizes and staples the app, packs it into a disk image that is signed, notarized and stapled too, signs the update for Sparkle and publishes `FitVault-X.Y.Z.dmg`, `FitVault-X.Y.Z.zip`, their SHA-256 checksums and `appcast.xml` to a GitHub release. People install from the disk image; Sparkle updates from the zip. The tag must match `Vault.version`. If the workflow creates the release, it is published only once every file is uploaded. The workflow needs these repository secrets:
 
 | Secret | Contents |
 | --- | --- |
@@ -222,6 +250,8 @@ Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Develo
 | `NOTARY_API_KEY_ID` | Its key ID |
 | `NOTARY_API_ISSUER_ID` | Its issuer ID |
 | `SPARKLE_PRIVATE_KEY` | Sparkle EdDSA private key (`generate_keys -x`) |
+
+The download page lives in `site/` and is published to GitHub Pages (Settings > Pages, source GitHub Actions) by the Download page workflow whenever `site/` changes on `master`. It doesn't need publishing for each release: when someone opens it, it asks the GitHub API for the newest published release with a `FitVault-*.dmg`, falls back to the newest zip, and if GitHub can't be reached it links to the releases page instead.
 
 ## License
 
