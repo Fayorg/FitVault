@@ -31,6 +31,7 @@ struct PerDayHandler: Sendable {
     let isMeaningful: @Sendable (JSONValue) -> Bool
     let normalize: @Sendable (Database, CalendarDate, JSONValue) throws -> Int
     var keepsEarlierData = false
+    var wanted: (@Sendable (Database, CalendarDate) throws -> Bool)?
 }
 
 struct ReferenceHandler: Sendable {
@@ -184,6 +185,16 @@ enum Handlers {
                 isMeaningful: Normalize.hasSteps,
                 normalize: Normalize.stepsIntraday,
                 keepsEarlierData: true
+            )
+        case .sleepStages:
+            return PerDayHandler(
+                fetch: { try await $0.fetch(ConnectWebEndpoints.dailySleepData(on: $1)) },
+                isMeaningful: Normalize.hasSleepLevels,
+                normalize: Normalize.sleepStages,
+                keepsEarlierData: true,
+                wanted: { db, day in
+                    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM sleep WHERE date = ?)", arguments: [day.description]) ?? false
+                }
             )
         default:
             return nil

@@ -458,6 +458,14 @@ public final class SyncEngine: Sendable {
                 break
             }
             try Task.checkCancellation()
+            if let wanted = handler.wanted {
+                let current = day
+                if try await !database.writer.read({ try wanted($0, current) }) {
+                    state.oldestSynced = day
+                    day = day.adding(days: -1)
+                    continue
+                }
+            }
             let outcome = try await fetchDay(dataset, handler: handler, day: day, source: source)
             records += outcome.records
             emptyDays = outcome.dates.isEmpty ? emptyDays + 1 : 0

@@ -302,6 +302,64 @@ enum Normalize {
         return buckets.count
     }
 
+    static func hasSleepLevels(_ json: JSONValue) -> Bool {
+        !(json["sleepLevels"]?.arrayValue ?? []).isEmpty
+    }
+
+    static func sleepStage(_ level: Double?) -> SleepStage {
+        switch level.map({ Int($0.rounded()) }) {
+        case 0: return .deep
+        case 1: return .light
+        case 2: return .rem
+        case 3: return .awake
+        default: return .unknown
+        }
+    }
+
+    static func sleepStages(_ db: Database, _ date: CalendarDate, _ json: JSONValue) throws -> Int {
+        try db.execute(sql: "DELETE FROM sleep_stage WHERE date = ?", arguments: [date.description])
+        guard hasSleepLevels(json) else {
+            return 0
+        }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = TimeZone(identifier: "UTC")
+        parser.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let segments: [(start: Date, end: Date, stage: SleepStage)] = (json["sleepLevels"]?.arrayValue ?? []).compactMap { entry in
+            guard let start = Timestamp.garminLocal(entry.string("startGMT")).flatMap(parser.date(from:)),
+                  let end = Timestamp.garminLocal(entry.string("endGMT")).flatMap(parser.date(from:)),
+                  end > start else {
+                return nil
+            }
+            return (start, end, sleepStage(entry.number("activityLevel")))
+        }
+        let offset = try sleepOffset(db, json)
+        for segment in segments {
+            let seconds = TimeInterval(offset(segment.start))
+            try db.upsert("sleep_stage", [
+                ("date", date.description),
+                ("start_gmt", Timestamp.iso(segment.start)),
+                ("end_gmt", Timestamp.iso(segment.end)),
+                ("start_local", parser.string(from: segment.start.addingTimeInterval(seconds))),
+                ("end_local", parser.string(from: segment.end.addingTimeInterval(seconds))),
+                ("stage", segment.stage.rawValue),
+                ("duration_s", Int(segment.end.timeIntervalSince(segment.start).rounded())),
+            ], conflict: ["date", "start_gmt"])
+        }
+        return segments.count
+    }
+
+    static func sleepOffset(_ db: Database, _ json: JSONValue) throws -> (Date) -> Int {
+        if let local = json.number("dailySleepDTO", "sleepStartTimestampLocal"), let gmt = json.number("dailySleepDTO", "sleepStartTimestampGMT") {
+            let seconds = Int(((local - gmt) / 1000).rounded())
+            return { _ in seconds }
+        }
+        if let zone = try String.fetchOne(db, sql: "SELECT value FROM profile WHERE key = 'time_zone'").flatMap(TimeZone.init(identifier:)) {
+            return { zone.secondsFromGMT(for: $0) }
+        }
+        return { _ in 0 }
+    }
+
     static func localOffset(for date: CalendarDate, first: Date, last: Date, zone: TimeZone?) -> (Date) -> Int {
         let dayOffset = Int(date.startOfDay(in: TimeZone(identifier: "UTC")!).timeIntervalSince(first).rounded())
         if let zone, zone.secondsFromGMT(for: first) == dayOffset || zone.secondsFromGMT(for: last.addingTimeInterval(-1)) == dayOffset {

@@ -105,6 +105,8 @@ public struct ConnectWebTestResult: Sendable, Equatable {
     public let buckets: Int
     public let steps: Int
     public let dailySummarySteps: Int?
+    public var sleepRecorded = false
+    public var sleepSegments = 0
 
     public var isPlaceholder: Bool {
         buckets > 0 && steps == 0
@@ -220,7 +222,11 @@ public struct ConnectWebAccount: Sendable {
         let response = try await client.sendRaw(ConnectWebEndpoints.dailySummaryChart(on: day))
         let entries = (try? JSONValue(data: response.data))?.arrayValue ?? []
         let steps = entries.reduce(0) { $0 + Int($1.number("steps") ?? 0) }
-        return ConnectWebTestResult(day: day, buckets: entries.count, steps: steps, dailySummarySteps: vault.dailySteps(on: day))
+        var result = ConnectWebTestResult(day: day, buckets: entries.count, steps: steps, dailySummarySteps: vault.dailySteps(on: day))
+        let sleep = (try? JSONValue(data: try await client.sendRaw(ConnectWebEndpoints.dailySleepData(on: day)).data)) ?? .null
+        result.sleepRecorded = (sleep.number("dailySleepDTO", "sleepTimeSeconds") ?? 0) > 0
+        result.sleepSegments = sleep["sleepLevels"]?.arrayValue?.count ?? 0
+        return result
     }
 
     static func describe(_ error: any Error) -> String {

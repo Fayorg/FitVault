@@ -9,7 +9,7 @@ struct ConnectCommand: AsyncParsableCommand {
         abstract: "Manage the optional Garmin Connect web sign-in (unofficial).",
         discussion: """
         Connect web is an optional, unofficial second source used only for data the Personal API \
-        does not offer, starting with 15-minute steps. You sign in on Garmin's own page in your \
+        does not offer: 15-minute steps and the sleep stage timeline. You sign in on Garmin's own page in your \
         browser; FitVault never sees your password and keeps only the session tokens in the Keychain. \
         Garmin can change or block this interface at any time.
         """,
@@ -46,7 +46,7 @@ struct ConnectCommand: AsyncParsableCommand {
             if !result.accountChecked {
                 print("FitVault could not yet check that this is the same Garmin account as your API key. Sync your profile first and sign in again if you use more than one Garmin account.")
             }
-            print("Run 'fitvault sync' to download 15-minute steps.")
+            print("Run 'fitvault sync' to download 15-minute steps and sleep stages.")
         }
     }
 
@@ -75,7 +75,7 @@ struct ConnectCommand: AsyncParsableCommand {
     struct Restore: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             abstract: "Turn the slow restore of archived days on or off.",
-            discussion: "Garmin archives 15-minute data after a few months. While this is on, each sync asks Garmin to restore a few archived days (20 a day by default) and downloads them as soon as Garmin has them."
+            discussion: "Garmin archives 15-minute steps and sleep stage timelines after a few months. While this is on, each sync asks Garmin to restore a few archived days (20 a day by default) and downloads them as soon as Garmin has them."
         )
 
         @OptionGroup var options: VaultOptions
@@ -96,7 +96,7 @@ struct ConnectCommand: AsyncParsableCommand {
     }
 
     struct Test: AsyncParsableCommand {
-        static let configuration = CommandConfiguration(abstract: "Fetch one day of 15-minute steps to check the sign-in. Writes nothing to the vault.")
+        static let configuration = CommandConfiguration(abstract: "Fetch one day of 15-minute steps and that night's sleep stages to check the sign-in. Writes nothing to the vault.")
 
         @OptionGroup var options: VaultOptions
 
@@ -124,6 +124,13 @@ struct ConnectCommand: AsyncParsableCommand {
             } else if result.isPlaceholder {
                 print("Garmin returned an empty placeholder. It archives older intraday data, which then comes back empty.")
             }
+            if result.sleepSegments > 0 {
+                print("Night ending \(day): \(result.sleepSegments) sleep stage segments")
+            } else if result.sleepRecorded {
+                print("Night ending \(day): no sleep stage timeline. Garmin archives older nights, which then come back without one.")
+            } else {
+                print("Night ending \(day): no sleep recorded.")
+            }
         }
     }
 
@@ -134,7 +141,7 @@ struct ConnectCommand: AsyncParsableCommand {
 
         func run() async throws {
             try await ConnectWebAccount(vault: options.vault).signOut()
-            print("Signed out of Garmin Connect web and turned it off. Synced 15-minute steps stay in the vault.")
+            print("Signed out of Garmin Connect web and turned it off. Synced 15-minute steps and sleep stages stay in the vault.")
         }
     }
 }
