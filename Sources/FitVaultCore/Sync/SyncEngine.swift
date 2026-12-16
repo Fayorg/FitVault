@@ -176,10 +176,11 @@ public final class SyncEngine: Sendable {
             }
         }
 
-        if datasets.contains(.stepsIntraday), settings.connectWebRestoreArchived, report.aborted != "Cancelled", !Task.isCancelled,
+        let restorable = Set(datasets).intersection(ArchiveRestore.datasets)
+        if let shown = Self.restoreEventDataset(restorable), settings.connectWebRestoreArchived, report.aborted != "Cancelled", !Task.isCancelled,
            stopped[.connectWeb] == nil, let counting = counters[.connectWeb], let restorer = sources[.connectWeb] as? any ArchiveRestoring {
             do {
-                report.restore = try await restoreArchived(source: counting, restorer: restorer, start: historyStart, onEvent: onEvent)
+                report.restore = try await restoreArchived(source: counting, restorer: restorer, start: historyStart, datasets: restorable, onEvent: onEvent)
             } catch is CancellationError {
                 report.aborted = "Cancelled"
             } catch {
@@ -189,7 +190,7 @@ public final class SyncEngine: Sendable {
                 } else {
                     report.restore = RestoreSummary(problem: message)
                 }
-                onEvent(.warning(.stepsIntraday, message: "Restoring archived days: \(message)"))
+                onEvent(.warning(shown, message: "Restoring archived days: \(message)"))
             }
         }
 

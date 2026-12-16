@@ -73,17 +73,47 @@ public enum ArchiveRestore {
     static let deniedPause: TimeInterval = 86_400
     static let window: TimeInterval = 86_400
 
-    static func candidates(_ db: Database, start: CalendarDate, today: CalendarDate, now: Date, limit: Int?) throws -> [CalendarDate] {
+    static let datasets: Set<Dataset> = [.stepsIntraday, .sleepStages]
+
+    static let stepsMissing = """
+        SELECT d.date AS day FROM daily_summary d
+        WHERE d.steps > 0
+          AND EXISTS (SELECT 1 FROM raw_payload r WHERE r.dataset = 'stepsIntraday' AND r.key = d.date)
+          AND NOT EXISTS (SELECT 1 FROM steps_interval s WHERE s.date = d.date)
+        """
+
+    static let nightMissing = """
+        EXISTS (SELECT 1 FROM raw_payload r WHERE r.dataset = 'sleepStages' AND r.key = n.date)
+          AND NOT EXISTS (SELECT 1 FROM sleep_stage t WHERE t.date = n.date)
+        """
+
+    static func candidates(
+        _ db: Database,
+        start: CalendarDate,
+        today: CalendarDate,
+        now: Date,
+        limit: Int?,
+        datasets: Set<Dataset> = ArchiveRestore.datasets
+    ) throws -> [CalendarDate] {
+        var parts: [String] = []
+        if datasets.contains(.stepsIntraday) {
+            parts.append(stepsMissing)
+        }
+        if datasets.contains(.sleepStages), try db.tableExists("sleep_stage") {
+            parts.append("SELECT n.date AS day FROM sleep n WHERE \(nightMissing)")
+            parts.append("SELECT date(n.date, '-1 day') AS day FROM sleep n WHERE substr(n.start_local, 1, 10) < n.date AND \(nightMissing)")
+        }
+        guard !parts.isEmpty else {
+            return []
+        }
         var sql = """
-            SELECT d.date FROM daily_summary d
-            WHERE d.steps > 0 AND d.date BETWEEN ? AND ?
-              AND EXISTS (SELECT 1 FROM raw_payload r WHERE r.dataset = 'stepsIntraday' AND r.key = d.date)
-              AND NOT EXISTS (SELECT 1 FROM steps_interval s WHERE s.date = d.date)
+            SELECT needed.day FROM (\(parts.joined(separator: " UNION "))) AS needed
+            WHERE needed.day BETWEEN ? AND ?
               AND NOT EXISTS (
-                SELECT 1 FROM connect_web_restore c WHERE c.date = d.date
+                SELECT 1 FROM connect_web_restore c WHERE c.date = needed.day
                 AND (c.status IN ('requested', 'restored', 'unavailable') OR (c.status = 'denied' AND c.requested_at > ?))
               )
-            ORDER BY d.date DESC
+            ORDER BY needed.day DESC
             """
         var arguments: StatementArguments = [start.description, today.adding(days: -minimumAgeDays).description, Timestamp.iso(now.addingTimeInterval(-deniedPause))]
         if let limit {
@@ -91,6 +121,31 @@ public enum ArchiveRestore {
             arguments += [limit]
         }
         return try String.fetchAll(db, sql: sql, arguments: arguments).compactMap { CalendarDate($0) }
+    }
+
+    static func missing(_ db: Database, restoredDay day: CalendarDate, today: CalendarDate, datasets: Set<Dataset>) throws -> [(Dataset, CalendarDate)] {
+        var fetches: [(Dataset, CalendarDate)] = []
+        if datasets.contains(.stepsIntraday) {
+            let lacking = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS(SELECT 1 FROM daily_summary d WHERE d.date = ? AND d.steps > 0)
+                   AND NOT EXISTS(SELECT 1 FROM steps_interval s WHERE s.date = ?)
+                """, arguments: [day.description, day.description]) ?? false
+            if lacking {
+                fetches.append((.stepsIntraday, day))
+            }
+        }
+        if datasets.contains(.sleepStages), try db.tableExists("sleep_stage") {
+            for night in [day, day.adding(days: 1)] where night <= today {
+                let lacking = try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS(SELECT 1 FROM sleep n WHERE n.date = ?)
+                       AND NOT EXISTS(SELECT 1 FROM sleep_stage t WHERE t.date = ?)
+                    """, arguments: [night.description, night.description]) ?? false
+                if lacking {
+                    fetches.append((.sleepStages, night))
+                }
+            }
+        }
+        return fetches
     }
 
     static func requestsInLastDay(_ db: Database, now: Date) throws -> Int {
@@ -156,15 +211,17 @@ extension SyncEngine {
         source: CountingSource,
         restorer: any ArchiveRestoring,
         start: CalendarDate,
+        datasets: Set<Dataset>,
         onEvent: @escaping @Sendable (SyncEvent) -> Void
     ) async throws -> RestoreSummary {
         var summary = RestoreSummary()
-        guard let handler = Handlers.perDay(.stepsIntraday) else {
+        let datasets = datasets.intersection(ArchiveRestore.datasets)
+        guard let shown = Self.restoreEventDataset(datasets) else {
             return summary
         }
         let now = clock()
         let today = today
-        try await recheckRestores(olderThan: now.addingTimeInterval(-ArchiveRestore.recheckAfter), now: now, handler: handler, source: source, summary: &summary, onEvent: onEvent)
+        try await recheckRestores(olderThan: now.addingTimeInterval(-ArchiveRestore.recheckAfter), now: now, datasets: datasets, source: source, summary: &summary, onEvent: onEvent)
 
         let budget = try await database.writer.read { db -> Int? in
             if try ArchiveRestore.pausedUntil(db, now: now) != nil {
@@ -180,10 +237,10 @@ extension SyncEngine {
             return summary
         }
         let candidates = try await database.writer.read { db in
-            try ArchiveRestore.candidates(db, start: start, today: today, now: now, limit: budget)
+            try ArchiveRestore.candidates(db, start: start, today: today, now: now, limit: budget, datasets: datasets)
         }
         if !candidates.isEmpty {
-            onEvent(.progress(.stepsIntraday, detail: "Asking Garmin to restore \(candidates.count) archived days"))
+            onEvent(.progress(shown, detail: "Asking Garmin to restore \(candidates.count) archived days"))
         }
         for day in candidates {
             try Task.checkCancellation()
@@ -216,15 +273,19 @@ extension SyncEngine {
             if restoreSettle > 0 {
                 try await Task.sleep(for: .seconds(restoreSettle))
             }
-            try await recheckRestores(olderThan: clock(), now: clock(), handler: handler, source: source, summary: &summary, onEvent: onEvent)
+            try await recheckRestores(olderThan: clock(), now: clock(), datasets: datasets, source: source, summary: &summary, onEvent: onEvent)
         }
         return summary
+    }
+
+    static func restoreEventDataset(_ datasets: Set<Dataset>) -> Dataset? {
+        [Dataset.stepsIntraday, .sleepStages].first(where: datasets.contains)
     }
 
     func recheckRestores(
         olderThan cutoff: Date,
         now: Date,
-        handler: PerDayHandler,
+        datasets: Set<Dataset>,
         source: CountingSource,
         summary: inout RestoreSummary,
         onEvent: @escaping @Sendable (SyncEvent) -> Void
@@ -241,18 +302,31 @@ extension SyncEngine {
                 return (day, requested, row["attempts"] ?? 0)
             }
         }
-        guard !due.isEmpty else {
+        guard !due.isEmpty, let shown = Self.restoreEventDataset(datasets) else {
             return
         }
-        onEvent(.progress(.stepsIntraday, detail: "Downloading \(due.count) restored days"))
-        var restoredDays: [CalendarDate] = []
+        onEvent(.progress(shown, detail: "Downloading \(due.count) restored days"))
+        let today = today
+        var found: [Dataset: [CalendarDate]] = [:]
         for (day, requestedAt, attempts) in due {
             try Task.checkCancellation()
-            let outcome = try await fetchDay(.stepsIntraday, handler: handler, day: day, source: source)
+            let fetches = try await database.writer.read { db in
+                try ArchiveRestore.missing(db, restoredDay: day, today: today, datasets: datasets)
+            }
+            var cameBack = fetches.isEmpty
+            for (dataset, date) in fetches {
+                guard let handler = Handlers.perDay(dataset) else {
+                    continue
+                }
+                let outcome = try await fetchDay(dataset, handler: handler, day: date, source: source)
+                if !outcome.dates.isEmpty {
+                    cameBack = true
+                    found[dataset, default: []].append(contentsOf: outcome.dates)
+                }
+            }
             let status: String
-            if !outcome.dates.isEmpty {
+            if cameBack {
                 status = "restored"
-                restoredDays.append(day)
                 summary.restored += 1
             } else if now.timeIntervalSince(requestedAt) >= ArchiveRestore.giveUpAfter {
                 status = attempts >= ArchiveRestore.maxAttempts ? "unavailable" : "pending"
@@ -263,9 +337,9 @@ extension SyncEngine {
                 try ArchiveRestore.record(db, day, status: status, garminStatus: nil, requestedAt: nil, checkedAt: now, countAttempt: false)
             }
         }
-        if !restoredDays.isEmpty {
-            var state = try await database.writer.read { try SyncState.load($0, dataset: .stepsIntraday) }
-            state.noteData(restoredDays)
+        for (dataset, dates) in found {
+            var state = try await database.writer.read { try SyncState.load($0, dataset: dataset) }
+            state.noteData(dates)
             try await save(state)
         }
     }
