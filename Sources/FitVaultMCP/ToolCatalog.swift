@@ -83,8 +83,19 @@ enum ToolCatalog {
         Tool(
             name: "sleep",
             title: "Sleep",
-            description: "Nightly sleep: times, duration and stages in hours, score, heart rate, stress, respiration, SpO2. Default: the last 30 nights. At most 366.",
+            description: "Nightly sleep: times, duration and stages in hours, score, heart rate, stress, respiration, SpO2. timeline is 1 when sleep_stages has the night's stage-by-stage timeline. Default: the last 30 nights. At most 366.",
             inputSchema: Schema.object(["from": from, "to": to]),
+            annotations: read
+        ),
+        Tool(
+            name: "sleep_stages",
+            title: "Sleep stage timeline",
+            description: "When each sleep stage (deep, light, REM, awake) started and ended during a night, in order, plus time to the first deep and REM sleep, awake periods and the longest unbroken sleep. Default: the latest night. At most 14 nights. Needs Garmin Connect web in FitVault; a night without a timeline says why.",
+            inputSchema: Schema.object([
+                "date": Schema.date("One night, by the morning it ended (default: the latest night)"),
+                "from": Schema.date("First night, inclusive"),
+                "to": Schema.date("Last night, inclusive (default today)"),
+            ]),
             annotations: read
         ),
         Tool(

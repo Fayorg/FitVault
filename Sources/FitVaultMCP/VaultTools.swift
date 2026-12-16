@@ -85,6 +85,7 @@ public struct VaultTools: Sendable {
         case "activity_detail": return try await activityDetail(arguments)
         case "activity_fit": return try await activityFIT(arguments)
         case "sleep": return try await sleep(arguments)
+        case "sleep_stages": return try await sleepStages(arguments)
         case "recovery": return try await recovery(arguments)
         case "training_plan": return try await trainingPlan(arguments)
         case "nutrition_log": return try await nutritionLog(arguments)

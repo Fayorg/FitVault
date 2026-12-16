@@ -10,7 +10,7 @@ extension VaultTools {
         let zone = timeZone.identifier
         return try await reader.read { db in
             var coverage: [String: Value] = [:]
-            for table in ["daily_summary", "sleep", "hrv", "weight", "heart_rate_daily", "steps_interval", "vo2max", "activity", "meal_log", "strength_log", "training_plan"] {
+            for table in ["daily_summary", "sleep", "sleep_stage", "hrv", "weight", "heart_rate_daily", "steps_interval", "vo2max", "activity", "meal_log", "strength_log", "training_plan"] {
                 guard try db.tableExists(table) else {
                     continue
                 }
@@ -123,11 +123,12 @@ extension VaultTools {
     func sleep(_ arguments: Arguments) async throws -> Value {
         let range = try period(arguments, defaultDays: 30, maxDays: 366)
         return try await reader.read { db in
-            [
+            let timeline = try db.tableExists("sleep_stage") ? "EXISTS(SELECT 1 FROM sleep_stage t WHERE t.date = sleep.date)" : "0"
+            return [
                 "nights": try Output.table(db, """
                     SELECT date, start_local, end_local, ROUND(duration_s / 3600.0, 2) AS sleep_h, ROUND(deep_s / 3600.0, 2) AS deep_h,
                         ROUND(light_s / 3600.0, 2) AS light_h, ROUND(rem_s / 3600.0, 2) AS rem_h, ROUND(awake_s / 60.0) AS awake_min,
-                        score, score_qualifier, avg_hr, avg_stress, avg_respiration, avg_spo2, feedback
+                        score, score_qualifier, avg_hr, avg_stress, avg_respiration, avg_spo2, feedback, \(timeline) AS timeline
                     FROM sleep WHERE date BETWEEN ? AND ? ORDER BY date
                     """, [range.from, range.to]),
                 "average": try Output.record(db, """
@@ -204,6 +205,7 @@ extension VaultTools {
         "units": "kg, kcal, meters, seconds, ms for HRV; _h and _min columns are hours and minutes. Dates are local YYYY-MM-DD.",
         "layers": "raw_payload keeps the original Garmin JSON (dataset, key, date, body). Normalized tables hold the common fields. goal, training_plan, meal_plan, grocery_list, note, meal_log and strength_log are coaching tables written through the tools.",
         "views": "v_weight_daily: last weigh-in per day with a 7-day average. v_nutrition_daily: meal_log plus Garmin food logs per day. v_week: Monday-to-Sunday weekly rollup.",
+        "sleep_stage": "Sleep stage timeline from Garmin Connect web (unofficial, only filled when the user turned it on): one row per stretch of deep, light, rem or awake, in order, with GMT and local start and end and duration_s. date is the night's date (the morning it ended) and joins sleep.date; per-stage sums match sleep.deep_s, light_s, rem_s and awake_s. The full Garmin answer, with heart rate, stress, Body Battery, HRV, respiration and movement during the night, is in raw_payload with dataset 'sleepStages'. Garmin archives nights after a few months; archived nights come back as the restore in connect_web_restore reaches them.",
         "steps_interval": "15-minute step buckets from Garmin Connect web (unofficial, only filled when the user turned it on). date is the local day; sum steps by date to match daily_summary.steps. Around DST changes Garmin's adjacent days can share an hour of buckets, so sum per date, not across a GMT range spanning two days. Days Garmin returned no steps for have no rows; their raw JSON is in raw_payload with dataset 'stepsIntraday'. Garmin archives this data after a few months; archived days are restored a few per day while restore is on, and connect_web_restore tracks that.",
     ]
 
