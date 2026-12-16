@@ -76,26 +76,8 @@ struct SleepStagesView: View {
             }
         }
 
-        for (previous, next) in zip(blocks, blocks.dropFirst()) {
-            let position = x(next.start)
-            let from = midY(previous.stage)
-            let to = midY(next.stage)
-            guard from != to else {
-                continue
-            }
-            let column = CGRect(x: position - 1.5, y: min(from, to), width: 3, height: abs(to - from))
-            context.fill(
-                Path(roundedRect: column, cornerRadius: 1.5),
-                with: .linearGradient(
-                    Gradient(colors: [Self.fill(previous.stage).opacity(0.6), Self.fill(next.stage).opacity(0.6)]),
-                    startPoint: CGPoint(x: position, y: from),
-                    endPoint: CGPoint(x: position, y: to)
-                )
-            )
-        }
-
         let height = Self.rowHeight * 0.56
-        for block in blocks {
+        let rects = blocks.map { block -> CGRect in
             var minX = x(block.start)
             var maxX = x(block.end)
             if maxX - minX < 3.5 {
@@ -103,7 +85,39 @@ struct SleepStagesView: View {
                 minX = middle - 1.75
                 maxX = middle + 1.75
             }
-            let rect = CGRect(x: minX, y: midY(block.stage) - height / 2, width: maxX - minX, height: height)
+            return CGRect(x: minX, y: midY(block.stage) - height / 2, width: maxX - minX, height: height)
+        }
+
+        var halo = context
+        halo.opacity = 0.6
+        halo.drawLayer { layer in
+            for (previous, next) in zip(blocks, blocks.dropFirst()) {
+                let position = x(next.start)
+                let from = midY(previous.stage)
+                let to = midY(next.stage)
+                guard from != to else {
+                    continue
+                }
+                let column = CGRect(x: position - 1.5, y: min(from, to), width: 3, height: abs(to - from))
+                layer.fill(
+                    Path(roundedRect: column, cornerRadius: 1.5),
+                    with: .linearGradient(
+                        Gradient(colors: [Self.fill(previous.stage), Self.fill(next.stage)]),
+                        startPoint: CGPoint(x: position, y: from),
+                        endPoint: CGPoint(x: position, y: to)
+                    )
+                )
+            }
+            for (block, rect) in zip(blocks, rects) {
+                let ring = rect.insetBy(dx: -2.5, dy: -2.5)
+                layer.fill(
+                    Path(roundedRect: ring, cornerRadius: min(4, rect.width / 2) + 2.5),
+                    with: .color(Self.fill(block.stage))
+                )
+            }
+        }
+
+        for (block, rect) in zip(blocks, rects) {
             let shape = Path(roundedRect: rect, cornerRadius: min(4, rect.width / 2))
             context.fill(shape, with: .color(Self.fill(block.stage)))
             context.stroke(shape, with: .color(Self.edge(block.stage)), lineWidth: 1.2)
