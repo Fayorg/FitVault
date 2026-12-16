@@ -26,47 +26,14 @@ struct SleepStagesView: View {
         }
     }
 
-    var inBedSeconds: Int {
-        guard let first = blocks.first?.start, let last = blocks.last?.end else {
-            return 0
-        }
-        return Int(last.timeIntervalSince(first))
-    }
-
-    var asleepSeconds: Int {
-        segments.filter { $0.stage != .awake }.reduce(0) { $0 + $1.seconds }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .lastTextBaseline, spacing: 18) {
-                stat("In bed", seconds: inBedSeconds)
-                stat("Asleep", seconds: asleepSeconds)
-                Spacer(minLength: 0)
-                Text("\(Self.clock(segments.first?.startLocal))–\(Self.clock(segments.last?.endLocal))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Canvas { context, size in
-                draw(in: &context, size: size)
-            }
-            .frame(height: Self.rowHeight * CGFloat(Self.rows.count) + Self.axisHeight)
+        Canvas { context, size in
+            draw(in: &context, size: size)
         }
+        .frame(height: Self.rowHeight * CGFloat(Self.rows.count) + Self.axisHeight)
         .help(summary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Sleep stages from \(Self.clock(segments.first?.startLocal)) to \(Self.clock(segments.last?.endLocal)). \(summary)")
-    }
-
-    func stat(_ title: String, seconds: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title.uppercased())
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(Self.duration(seconds))
-                .font(.callout.weight(.semibold))
-                .monospacedDigit()
-        }
     }
 
     func draw(in context: inout GraphicsContext, size: CGSize) {
@@ -92,34 +59,26 @@ struct SleepStagesView: View {
             context.draw(label, at: CGPoint(x: 2, y: CGFloat(index) * Self.rowHeight + Self.rowHeight / 2), anchor: .leading)
         }
 
+        let axisY = chartHeight + 2
+        let start = context.resolve(Text(Self.clock(segments.first?.startLocal)).font(.caption2).foregroundStyle(.secondary))
+        let end = context.resolve(Text(Self.clock(segments.last?.endLocal)).font(.caption2).foregroundStyle(.secondary))
+        context.draw(start, at: CGPoint(x: plot.minX, y: axisY), anchor: .topLeading)
+        context.draw(end, at: CGPoint(x: plot.maxX, y: axisY), anchor: .topTrailing)
+        let freeFrom = plot.minX + start.measure(in: size).width + 6
+        let freeTo = plot.maxX - end.measure(in: size).width - 6
+
         for tick in Self.ticks(from: first, to: last, pointsPerHour: plot.width / CGFloat(span / 3600)) {
             let position = x(tick)
+            let label = context.resolve(Text(Self.hourFormatter.string(from: tick)).font(.caption2).foregroundStyle(.secondary))
+            let width = label.measure(in: size).width
+            guard position - width / 2 >= freeFrom, position + width / 2 <= freeTo else {
+                continue
+            }
             var line = Path()
             line.move(to: CGPoint(x: position, y: 0))
             line.addLine(to: CGPoint(x: position, y: chartHeight))
             context.stroke(line, with: .color(grid), style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-            let label = context.resolve(Text(Self.hourFormatter.string(from: tick)).font(.caption2).foregroundStyle(.secondary))
-            if position + 3 + label.measure(in: size).width <= size.width {
-                context.draw(label, at: CGPoint(x: position + 3, y: chartHeight + 2), anchor: .topLeading)
-            }
-        }
-
-        for (previous, next) in zip(blocks, blocks.dropFirst()) {
-            let position = x(next.start)
-            let from = midY(previous.stage)
-            let to = midY(next.stage)
-            guard from != to else {
-                continue
-            }
-            let column = CGRect(x: position - 1.5, y: min(from, to), width: 3, height: abs(to - from))
-            context.fill(
-                Path(roundedRect: column, cornerRadius: 1.5),
-                with: .linearGradient(
-                    Gradient(colors: [Self.fill(previous.stage).opacity(0.6), Self.fill(next.stage).opacity(0.6)]),
-                    startPoint: CGPoint(x: position, y: from),
-                    endPoint: CGPoint(x: position, y: to)
-                )
-            )
+            context.draw(label, at: CGPoint(x: position, y: axisY), anchor: .top)
         }
 
         let height = Self.rowHeight * 0.56
