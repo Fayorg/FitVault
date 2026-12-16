@@ -128,7 +128,7 @@ struct MenuView: View {
     var connectWebLines: some View {
         let pace = model.connectWebPace(now: now)
         if model.syncing, let eta = model.connectWebETA {
-            Text("15-minute steps: about \(PaceText.countdown(eta)) left at \(PaceText.requestPace(pace?.requestInterval ?? model.settings.connectWebPace))")
+            Text("\(model.connectWebDataset == .sleepStages ? "Sleep stages" : "15-minute steps"): about \(PaceText.countdown(eta)) left at \(PaceText.requestPace(pace?.requestInterval ?? model.settings.connectWebPace))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -142,7 +142,7 @@ struct MenuView: View {
             .font(.caption)
             .foregroundStyle(.orange)
         } else if !model.syncing, let restore = pace?.restore, restore.remaining > 0, let finish = pace?.restoreFinish {
-            Text("Archived 15-minute steps: \(restore.remaining) days to go, done around \(PaceText.dayName(finish))")
+            Text("Archived days: \(restore.remaining) to go, done around \(PaceText.dayName(finish))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -178,6 +178,10 @@ struct MenuView: View {
                 }
             }
             .font(.callout)
+            if card.sleepHours != nil, !card.sleepStages.isEmpty {
+                SleepStagesView(segments: card.sleepStages)
+                    .padding(.top, 2)
+            }
         }
     }
 

@@ -71,7 +71,7 @@ struct OnboardingView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Optional: 15-minute steps through Garmin Connect web (unofficial) can be turned on later in Settings.")
+                    Text("Optional: 15-minute steps and sleep stage timelines through Garmin Connect web (unofficial) can be turned on later in Settings.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

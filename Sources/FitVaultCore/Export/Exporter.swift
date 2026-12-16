@@ -128,6 +128,7 @@ public struct Exporter: Sendable {
     static let tables: [(name: String, sql: String)] = [
         ("daily_summary", "SELECT * FROM daily_summary WHERE date BETWEEN :from AND :to ORDER BY date"),
         ("sleep", "SELECT * FROM sleep WHERE date BETWEEN :from AND :to ORDER BY date"),
+        ("sleep_stage", "SELECT * FROM sleep_stage WHERE date BETWEEN :from AND :to ORDER BY date, start_gmt"),
         ("hrv", "SELECT * FROM hrv WHERE date BETWEEN :from AND :to ORDER BY date"),
         ("heart_rate_daily", "SELECT * FROM heart_rate_daily WHERE date BETWEEN :from AND :to ORDER BY date"),
         ("steps_interval", "SELECT * FROM steps_interval WHERE date BETWEEN :from AND :to ORDER BY date, start_gmt"),

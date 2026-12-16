@@ -330,7 +330,7 @@ struct ConnectWebSettings: View {
                 }
             }
             Section("About Connect web") {
-                Text("Connect web is the interface Garmin's own apps use. It isn't an official API: Garmin can change or block it at any time, and its terms may not allow this kind of use. FitVault uses it only for data the Personal API doesn't offer (for now, 15-minute steps), makes about one request per second, and never signs in on its own.")
+                Text("Connect web is the interface Garmin's own apps use. It isn't an official API: Garmin can change or block it at any time, and its terms may not allow this kind of use. FitVault uses it only for data the Personal API doesn't offer (for now, 15-minute steps and the sleep stage timeline), makes about one request per second, and never signs in on its own.")
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Your password stays with Garmin. FitVault keeps only the sign-in session, in your Keychain.")
                     .fixedSize(horizontal: false, vertical: true)
@@ -361,7 +361,7 @@ struct ConnectWebSettings: View {
                     .fontWeight(.semibold)
                 Text(throttle.reason == .rateLimited
                     ? "Connect web resumes \(PaceText.resumes(throttle.until, now: now)). Your other Garmin data keeps syncing."
-                    : "Restores resume \(PaceText.resumes(throttle.until, now: now)). New 15-minute steps keep downloading.")
+                    : "Restores resume \(PaceText.resumes(throttle.until, now: now)). New 15-minute steps and sleep stages keep downloading.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -381,7 +381,7 @@ struct ConnectWebSettings: View {
     }
 
     var restoreText: String {
-        "Garmin archives 15-minute data after a few months. FitVault asks Garmin to restore \(model.settings.connectWebRestoresPerDay) archived days a day and downloads them as soon as Garmin has them."
+        "Garmin archives 15-minute steps and sleep stage timelines after a few months. FitVault asks Garmin to restore \(model.settings.connectWebRestoresPerDay) archived days a day and downloads them as soon as Garmin has them."
     }
 
     var statusText: String {

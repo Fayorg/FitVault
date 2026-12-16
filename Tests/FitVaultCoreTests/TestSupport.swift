@@ -184,3 +184,56 @@ func stepsChart(_ day: CalendarDate, offsetHours: Int = 1, total: Int, buckets: 
     let steps = (0..<buckets).map { $0 == 0 ? base + total % buckets : base }
     return stepsChart(day, offsetHours: offsetHours, steps: steps)
 }
+
+func sleepData(_ night: CalendarDate, offsetHours: Int = 1, bedtimeMinutes: Int = 20, stages: [(level: Double, minutes: Int)]) -> JSONValue {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'.0'"
+    let start = night.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(TimeInterval(bedtimeMinutes * 60 - offsetHours * 3600))
+    var levels: [JSONValue] = []
+    var totals: [Int: Int] = [:]
+    var cursor = start
+    for stage in stages {
+        let end = cursor.addingTimeInterval(TimeInterval(stage.minutes * 60))
+        levels.append([
+            "startGMT": .string(formatter.string(from: cursor)),
+            "endGMT": .string(formatter.string(from: end)),
+            "activityLevel": .number(stage.level),
+        ])
+        totals[Int(stage.level), default: 0] += stage.minutes * 60
+        cursor = end
+    }
+    let offset = Double(offsetHours * 3_600_000)
+    let startMs = start.timeIntervalSince1970 * 1000
+    let endMs = cursor.timeIntervalSince1970 * 1000
+    return [
+        "dailySleepDTO": [
+            "calendarDate": .string(night.description),
+            "sleepTimeSeconds": .number(Double(cursor.timeIntervalSince(start)) - Double(totals[3] ?? 0)),
+            "sleepStartTimestampGMT": .number(startMs),
+            "sleepEndTimestampGMT": .number(endMs),
+            "sleepStartTimestampLocal": .number(startMs + offset),
+            "sleepEndTimestampLocal": .number(endMs + offset),
+            "deepSleepSeconds": .number(Double(totals[0] ?? 0)),
+            "lightSleepSeconds": .number(Double(totals[1] ?? 0)),
+            "remSleepSeconds": .number(Double(totals[2] ?? 0)),
+            "awakeSleepSeconds": .number(Double(totals[3] ?? 0)),
+        ],
+        "sleepLevels": levels.isEmpty ? .null : .array(levels),
+        "sleepHeartRate": [["value": 52, "startGMT": .number(startMs)]],
+        "restingHeartRate": 50,
+    ]
+}
+
+func archivedSleep(_ night: CalendarDate) -> JSONValue {
+    var json = sleepData(night, stages: [(1, 400)])
+    if case .object(var object) = json {
+        object["sleepLevels"] = .null
+        object["sleepHeartRate"] = .null
+        json = .object(object)
+    }
+    return json
+}
+
+let typicalNight: [(level: Double, minutes: Int)] = [(1, 11), (0, 48), (1, 15), (2, 17), (1, 10), (0, 23), (3, 1), (1, 38), (2, 10), (1, 29), (0, 37), (1, 74), (2, 26), (1, 32), (3, 14), (1, 10), (2, 18)]

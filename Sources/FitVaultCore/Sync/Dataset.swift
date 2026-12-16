@@ -36,6 +36,7 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
     case nutrition
     case womensHealth
     case stepsIntraday
+    case sleepStages
 
     public enum Kind: Sendable, Equatable {
         case reference
@@ -56,7 +57,7 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
             return .range(maxDays: 28)
         case .hydration, .bodyBattery:
             return .range(maxDays: 31)
-        case .heartRate, .spo2, .hrvReadings, .nutrition, .womensHealth, .stepsIntraday:
+        case .heartRate, .spo2, .hrvReadings, .nutrition, .womensHealth, .stepsIntraday, .sleepStages:
             return .perDay
         case .activities:
             return .activities
@@ -65,7 +66,7 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
 
     public var source: DataSourceKind {
         switch self {
-        case .stepsIntraday:
+        case .stepsIntraday, .sleepStages:
             return .connectWeb
         default:
             return .personalAPI
@@ -105,12 +106,13 @@ public enum Dataset: String, CaseIterable, Codable, Sendable {
         case .nutrition: return "Nutrition (Garmin food log)"
         case .womensHealth: return "Women's health"
         case .stepsIntraday: return "Steps (15-minute, Connect web)"
+        case .sleepStages: return "Sleep stages (timeline, Connect web)"
         }
     }
 
     public var isDeviceData: Bool {
         switch self {
-        case .sleep, .hrv, .vo2max, .steps, .stress, .bodyBattery, .wellnessActivities, .heartRate, .spo2, .hrvReadings, .stepsIntraday:
+        case .sleep, .hrv, .vo2max, .steps, .stress, .bodyBattery, .wellnessActivities, .heartRate, .spo2, .hrvReadings, .stepsIntraday, .sleepStages:
             return true
         default:
             return false

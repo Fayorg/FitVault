@@ -236,6 +236,13 @@ public enum ConnectWebEndpoints {
         Endpoint(path: "/wellness-service/wellness/dailySummaryChart", query: [URLQueryItem(name: "date", value: date.description)])
     }
 
+    public static func dailySleepData(on date: CalendarDate) -> Endpoint<JSONValue> {
+        Endpoint(path: "/sleep-service/sleep/dailySleepData", query: [
+            URLQueryItem(name: "date", value: date.description),
+            URLQueryItem(name: "nonSleepBufferMinutes", value: "60"),
+        ])
+    }
+
     public static func requestRestore(on date: CalendarDate) -> Endpoint<JSONValue> {
         Endpoint(path: "/wellness-service/wellness/epoch/request/\(date)")
     }

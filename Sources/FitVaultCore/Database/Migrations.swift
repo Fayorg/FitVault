@@ -16,8 +16,24 @@ enum Migrations {
         migrator.registerMigration("v3-connect-web-restore") { db in
             try db.execute(sql: restoreSchema)
         }
+        migrator.registerMigration("v4-sleep-stage") { db in
+            try db.execute(sql: sleepStageSchema)
+        }
         return migrator
     }
+
+    static let sleepStageSchema = """
+    CREATE TABLE sleep_stage (
+        date TEXT NOT NULL,
+        start_gmt TEXT NOT NULL,
+        end_gmt TEXT NOT NULL,
+        start_local TEXT NOT NULL,
+        end_local TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        duration_s INTEGER NOT NULL,
+        PRIMARY KEY (date, start_gmt)
+    );
+    """
 
     static let restoreSchema = """
     CREATE TABLE connect_web_restore (

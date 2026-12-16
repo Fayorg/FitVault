@@ -14,6 +14,7 @@ struct TodayCard: Equatable {
     var weightDate: String?
     var sleepHours: Double?
     var sleepScore: Int?
+    var sleepStages: [SleepSegment] = []
     var hrvStatus: String?
     var restingHeartRate: Int?
     var kcalIn: Double?
@@ -46,6 +47,7 @@ final class AppModel {
     var connectWebError: String?
     var restoreProgress: RestoreProgress?
     var connectWebETA: TimeInterval?
+    var connectWebDataset: Dataset?
     let watch = WatchConnection()
 
     private var downloadEstimate: DownloadEstimate?
@@ -247,6 +249,7 @@ final class AppModel {
             progress = syncMode == .backfill ? "Downloading history: \(dataset.title)" : "Syncing \(dataset.title)…"
             connectWebETA = nil
             downloadEstimate = nil
+            connectWebDataset = dataset.source == .connectWeb ? dataset : nil
             if syncMode == .backfill, dataset.source == .connectWeb, let start = settings.historyStart,
                let floor = status?.states[Dataset.dailySummaries.rawValue]?.dataFloor {
                 downloadEstimate = DownloadEstimate(target: max(start, floor), secondsPerDay: settings.connectWebPace)
@@ -324,6 +327,7 @@ final class AppModel {
 
     private func clearDownloadEstimate() {
         connectWebETA = nil
+        connectWebDataset = nil
         downloadEstimate = nil
     }
 
@@ -362,9 +366,10 @@ final class AppModel {
                     card.weightAverage = row["avg7_kg"]
                     card.weightChange = row["delta_week_kg"]
                 }
-                if let row = try Row.fetchOne(db, sql: "SELECT duration_s, score FROM sleep ORDER BY date DESC LIMIT 1") {
+                if let row = try Row.fetchOne(db, sql: "SELECT date, duration_s, score FROM sleep ORDER BY date DESC LIMIT 1") {
                     card.sleepHours = (row["duration_s"] as Double?).map { $0 / 3600 }
                     card.sleepScore = row["score"]
+                    card.sleepStages = try SleepTimeline.segments(db, night: row["date"])
                 }
                 card.hrvStatus = try String.fetchOne(db, sql: "SELECT status FROM hrv ORDER BY date DESC LIMIT 1")
                 card.restingHeartRate = try Int.fetchOne(db, sql: "SELECT resting_hr FROM daily_summary WHERE resting_hr IS NOT NULL ORDER BY date DESC LIMIT 1")
@@ -468,7 +473,7 @@ final class AppModel {
                 }
                 reloadSettings()
                 connectWebMessage = result.accountChecked
-                    ? "Signed in. 15-minute steps download with the next sync."
+                    ? "Signed in. 15-minute steps and sleep stages download with the next sync."
                     : "Signed in. FitVault couldn't check yet that this is the same Garmin account as your API key."
             } catch is CancellationError {
             } catch SyncError.alreadyRunning {

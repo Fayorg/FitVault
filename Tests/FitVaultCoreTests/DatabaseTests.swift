@@ -16,7 +16,7 @@ struct DatabaseTests {
             "raw_payload", "activity_file", "sync_state", "sync_run", "daily_summary", "sleep", "hrv", "weight",
             "vo2max", "heart_rate_daily", "activity", "exercise_set", "workout_step", "nutrition_daily", "food_log",
             "weight_goal", "profile", "goal", "training_plan", "meal_plan", "grocery_list", "note", "meal_log",
-            "strength_log", "steps_interval", "connect_web_restore", "v_weight_daily", "v_nutrition_daily", "v_week",
+            "strength_log", "steps_interval", "connect_web_restore", "sleep_stage", "v_weight_daily", "v_nutrition_daily", "v_week",
         ] {
             #expect(names.contains(name), "missing \(name)")
         }
@@ -43,6 +43,27 @@ struct DatabaseTests {
         #expect(key == ["date", "start_gmt"])
         #expect(indexes.contains("steps_interval_start_gmt"))
         #expect(steps == 12345)
+    }
+
+    @Test("The sleep stage migration upgrades an existing vault")
+    func sleepStageMigration() throws {
+        let queue = try DatabaseQueue()
+        try Migrations.migrator.migrate(queue, upTo: "v3-connect-web-restore")
+        try queue.write { db in
+            try db.execute(sql: "INSERT INTO sleep (date, duration_s, deep_s) VALUES ('2026-12-13', 27000, 5400)")
+        }
+        #expect(try queue.read { try !$0.tableExists("sleep_stage") })
+        try Migrations.migrator.migrate(queue)
+        let (exists, key, deep) = try queue.read { db in
+            (
+                try db.tableExists("sleep_stage"),
+                try db.primaryKey("sleep_stage").columns,
+                try Int.fetchOne(db, sql: "SELECT deep_s FROM sleep WHERE date = '2026-12-13'")
+            )
+        }
+        #expect(exists)
+        #expect(key == ["date", "start_gmt"])
+        #expect(deep == 5400)
     }
 
     @Test("Raw payloads are deduplicated by content hash")

@@ -43,14 +43,14 @@ By hand:
 FitVault lives in the menu bar and has no Dock icon. On first launch it asks for your API key and how much history to download, then:
 
 - syncs in the background (every 3 hours by default, after waking from sleep, and when the network comes back);
-- shows your 7-day weight trend, last night's sleep, HRV status, resting heart rate and what you logged eating today;
+- shows your 7-day weight trend, last night's sleep (with a timeline of its stages when Connect web is on), HRV status, resting heart rate and what you logged eating today;
 - shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth, and more live metrics from a paired Garmin watch (see below);
 - makes a verified backup once a day;
 - exports any date range from the Export window;
 - connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (also in the menu as Connect AI apps…), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
 - reminds you before the API key expires and notifies you when syncing keeps failing;
-- optionally signs in to Garmin Connect web for 15-minute steps (Settings > Connect web, unofficial, see below);
+- optionally signs in to Garmin Connect web for 15-minute steps and sleep stage timelines (Settings > Connect web, unofficial, see below);
 - offers to move itself to Applications when opened from elsewhere, and uninstalls itself from Settings > General.
 
 The app and the command-line tool share the same vault. If both try to sync at once, the second one waits for the next run.
@@ -142,7 +142,7 @@ Config files are backed up next to the original (`*.bak-fitvault-YYYYMMDD-HHMMSS
 
 Apps whose chats run in the cloud (claude.ai, chatgpt.com, regular chats in the ChatGPT desktop app, the Gemini app) can only reach MCP servers on the internet, so they can't use FitVault. In the ChatGPT desktop app, use a Codex chat. The `summary` export is a short report you can paste into them instead.
 
-Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `activity_fit`, `sleep`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `weekly_checkin`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
+Read tools use a read-only connection: `vault_overview`, `daily_metrics`, `weekly_summary`, `weight_trend`, `recovery`, `list_activities`, `activity_detail`, `activity_fit`, `sleep`, `sleep_stages`, `nutrition_log`, `strength_log`, `training_plan`, `coaching_context`, `weekly_checkin`, `describe_schema` and `run_sql` (a single SELECT statement, no ATTACH or PRAGMA, row-capped, stopped after 5 seconds).
 
 `activity_fit` decodes the activity's original FIT file from the `activities` folder: session totals, laps, strength sets with rest and heart rate per set, splits, swim lengths, time in zones, events, devices, the workout followed and a downsampled time series with full-resolution statistics. It never calls Garmin. The answer is kept under about 60 KB by lowering the number of points. Ask for a window (`from_s`, `to_s`) or a few `fields` to get more detail.
 
@@ -198,17 +198,18 @@ The database has three layers:
 
 ## Garmin Connect web (optional, unofficial)
 
-Some data isn't available through the Personal API. FitVault can fetch it through Garmin Connect web, the interface Garmin's own apps use. For now this is only 15-minute steps. It is off by default, and the Personal API stays the source for everything else.
+Some data isn't available through the Personal API. FitVault can fetch it through Garmin Connect web, the interface Garmin's own apps use. For now this is 15-minute steps and the sleep stage timeline (when each stage of a night started and ended). It is off by default, and the Personal API stays the source for everything else.
 
 This interface is not a public API. Garmin can change or block it at any time, and its terms may not allow automated access. FitVault identifies itself the way Garmin's mobile app does, as other open-source Garmin clients do. Turn it on only if you accept that.
 
 - **Sign in** with `fitvault connect login` or Settings > Connect web. Garmin's sign-in page opens in your browser, including any two-factor step, then hands a one-time ticket to a listener on `127.0.0.1`. FitVault never sees your password. It keeps only the session tokens, in the Keychain item "FitVault Garmin Connect web session".
 - **Session**: the access token renews itself. The sign-in lasts 30 days and is extended each time the access token renews, about once a day while FitVault syncs. If Garmin ends it, the app asks you to sign in again; FitVault never signs in on its own.
 - **Data**: the `steps_interval` table holds one row per 15-minute bucket, with GMT and local start and end times and Garmin's activity level. `date` is the local day; summing `steps` by `date` matches `daily_summary.steps`. Garmin uses one UTC offset per day, so around daylight saving changes two days can share an hour of buckets; the key is `(date, start_gmt)`. The original JSON is in `raw_payload` under `stepsIntraday`.
-- **History**: the first download makes one request per day back to where your daily summaries start, at one request per second (about 16 minutes for two and a half years). Garmin archives 15-minute data after a few months, and archived days come back empty; they are kept as raw JSON without rows.
-- **Restoring archived days**: while this is on (the default; `fitvault connect restore on|off` or Settings > Connect web), each sync asks Garmin to restore a few archived days, newest first, and downloads them a few seconds later (or on a later sync if Garmin needs longer). Only days at least 30 days old whose daily summary has steps are requested. Garmin limits how many restores it accepts per day, so FitVault asks for at most 20 in 24 hours (`connectWebRestoresPerDay` in `settings.json`) and pauses for a day if Garmin says the limit is reached. Restoring two and a half years takes about a month. `fitvault connect status` and Settings > Connect web show the progress, the restores used in the last 24 hours and an estimated finish date, and the `connect_web_restore` table tracks each day.
+- **Sleep stages**: the `sleep_stage` table holds one row per stretch of `deep`, `light`, `rem` or `awake` sleep, in order, with GMT and local start and end times and `duration_s`. `date` is the night's date (the morning it ended), the same as `sleep.date`, and the stretches add up to the stage totals in `sleep`. Local times use the offset Garmin recorded for that night. Garmin's full answer for the night, which also has heart rate, stress, Body Battery, HRV, breathing and movement during sleep, is kept in `raw_payload` under `sleepStages` (about 90 KB a night). The `sleep_stages` MCP tool returns one night or up to 14, with the time to the first deep and REM sleep, awake periods and the longest unbroken sleep, and says why a night has no timeline. The menu shows last night's stages under the sleep row.
+- **History**: the first download makes one request per day back to where your daily summaries start for 15-minute steps (about 16 minutes for two and a half years), and one per night with sleep for sleep stages, at one request per second. Garmin archives both after a few months, and archived days come back empty; they are kept as raw JSON without rows.
+- **Restoring archived days**: while this is on (the default; `fitvault connect restore on|off` or Settings > Connect web), each sync asks Garmin to restore a few archived days, newest first, and downloads them a few seconds later (or on a later sync if Garmin needs longer). Only days at least 30 days old are requested, when their daily summary has steps or their night has no stage timeline yet. One restore brings back both, so sleep stages need no extra requests. A night that started before midnight also asks for the evening's day, and each restored day re-checks its own night and the next one. Garmin limits how many restores it accepts per day, so FitVault asks for at most 20 in 24 hours (`connectWebRestoresPerDay` in `settings.json`) and pauses for a day if Garmin says the limit is reached. Restoring two and a half years takes about a month. `fitvault connect status` and Settings > Connect web show the progress, the restores used in the last 24 hours and an estimated finish date, and the `connect_web_restore` table tracks each day.
 - **Failures stay contained**: if Connect web fails, needs a new sign-in or is rate-limited (FitVault then pauses it for 6 hours), only its datasets are skipped. The Personal API keeps syncing. The menu and Settings > Connect web show when Garmin is throttling FitVault and when it resumes, and during a download the menu shows the time left.
-- `fitvault connect status [--show-account]` shows the sign-in state, `fitvault connect test [--date YYYY-MM-DD]` fetches one day and compares it with the daily summary without writing anything, and `fitvault connect logout` removes the Keychain item and turns Connect web off. Synced data stays.
+- `fitvault connect status [--show-account]` shows the sign-in state, `fitvault connect test [--date YYYY-MM-DD]` fetches one day's steps (compared with the daily summary) and that night's sleep stages without writing anything, and `fitvault connect logout` removes the Keychain item and turns Connect web off. Synced data stays.
 
 ## Development
 
