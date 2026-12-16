@@ -71,14 +71,27 @@ struct SleepStagesView: View {
             let position = x(tick)
             let label = context.resolve(Text(Self.hourFormatter.string(from: tick)).font(.caption2).foregroundStyle(.secondary))
             let width = label.measure(in: size).width
-            guard position - width / 2 >= freeFrom, position + width / 2 <= freeTo else {
+            if position - width / 2 >= freeFrom, position + width / 2 <= freeTo {
+                context.draw(label, at: CGPoint(x: position, y: axisY), anchor: .top)
+            }
+        }
+
+        for (previous, next) in zip(blocks, blocks.dropFirst()) {
+            let position = x(next.start)
+            let from = midY(previous.stage)
+            let to = midY(next.stage)
+            guard from != to else {
                 continue
             }
-            var line = Path()
-            line.move(to: CGPoint(x: position, y: 0))
-            line.addLine(to: CGPoint(x: position, y: chartHeight))
-            context.stroke(line, with: .color(grid), style: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-            context.draw(label, at: CGPoint(x: position, y: axisY), anchor: .top)
+            let column = CGRect(x: position - 1.5, y: min(from, to), width: 3, height: abs(to - from))
+            context.fill(
+                Path(roundedRect: column, cornerRadius: 1.5),
+                with: .linearGradient(
+                    Gradient(colors: [Self.fill(previous.stage).opacity(0.6), Self.fill(next.stage).opacity(0.6)]),
+                    startPoint: CGPoint(x: position, y: from),
+                    endPoint: CGPoint(x: position, y: to)
+                )
+            )
         }
 
         let height = Self.rowHeight * 0.56
