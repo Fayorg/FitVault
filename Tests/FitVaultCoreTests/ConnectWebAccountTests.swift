@@ -197,11 +197,13 @@ struct ConnectWebAccountTests {
     func testFetch() async throws {
         let test = try TestVault()
         let chart = try stepsChart(CalendarDate("2026-12-13")!, total: 12_345).data()
+        let sleep = try sleepData(CalendarDate("2026-12-13")!, stages: typicalNight).data()
         let transport = WebTransportStub { request in
-            guard request.url?.path == "/wellness-service/wellness/dailySummaryChart" else {
-                return (404, Data())
+            switch request.url?.path {
+            case "/wellness-service/wellness/dailySummaryChart": return (200, chart)
+            case "/sleep-service/sleep/dailySleepData": return (200, sleep)
+            default: return (404, Data())
             }
-            return (200, chart)
         }
         var session = Self.session()
         session.accessTokenExpiresAt = Date().addingTimeInterval(20 * 3600)
@@ -213,8 +215,11 @@ struct ConnectWebAccountTests {
         #expect(result.steps == 12_345)
         #expect(result.dailySummarySteps == nil)
         #expect(!result.isPlaceholder)
-        #expect(transport.requests.current.count == 1)
+        #expect(result.sleepRecorded)
+        #expect(result.sleepSegments == typicalNight.count)
+        #expect(transport.requests.current.count == 2)
         #expect(transport.requests.current.first?.url?.query == "date=2026-12-13")
+        #expect(transport.requests.current.last?.url?.query == "date=2026-12-13&nonSleepBufferMinutes=60")
         #expect(!FileManager.default.fileExists(atPath: test.paths.database.path))
     }
 }

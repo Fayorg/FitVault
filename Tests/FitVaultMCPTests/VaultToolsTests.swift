@@ -10,10 +10,10 @@ struct Harness {
     let database: AppDatabase
     let tools: VaultTools
 
-    init(sqlTimeout: TimeInterval = 5) throws {
+    init(sqlTimeout: TimeInterval = 5, settings: Settings = Settings()) throws {
         database = try AppDatabase.inMemory()
         let noon = CalendarDate("2026-12-16")!.startOfDay(in: TimeZone(identifier: "UTC")!).addingTimeInterval(12 * 3600)
-        tools = VaultTools(reader: database.writer, writer: database.writer, timeZone: TimeZone(identifier: "UTC")!, sqlTimeout: sqlTimeout, clock: { noon })
+        tools = VaultTools(reader: database.writer, writer: database.writer, timeZone: TimeZone(identifier: "UTC")!, sqlTimeout: sqlTimeout, settings: { settings }, clock: { noon })
     }
 
     func seed() async throws {
@@ -278,6 +278,85 @@ struct VaultToolsTests {
         #expect(coverage?["rows"] as? Int == 96)
         let sums = try await harness.call("run_sql", ["sql": "SELECT date, SUM(steps) AS steps FROM steps_interval GROUP BY date"])
         #expect(rows(sums.json).first?["steps"] as? Int == 400)
+    }
+
+    @Test("Sleep stages show each night's timeline and explain nights without one")
+    func sleepStages() async throws {
+        var settings = Settings()
+        settings.connectWebEnabled = true
+        let harness = try Harness(settings: settings)
+        try await harness.database.writer.write { db in
+            for night in ["2026-10-01", "2026-12-14", "2026-12-15", "2026-12-16"] {
+                try db.execute(sql: "INSERT INTO sleep (date, start_local, end_local, duration_s, score) VALUES (?, ?, ?, 27000, 80)", arguments: [night, night + "T00:20:00", night + "T07:50:00"])
+            }
+            for night in ["2026-10-01", "2026-12-15"] {
+                try db.execute(sql: """
+                    INSERT INTO raw_payload (dataset, key, date, fetched_at, changed_at, http_status, sha256, body)
+                    VALUES ('sleepStages', ?, ?, '2026-12-16T08:00:00Z', '2026-12-16T08:00:00Z', 200, 'x', '{}')
+                    """, arguments: [night, night])
+            }
+            let segments: [(String, String, String, Int)] = [
+                ("light", "00:20", "00:31", 660), ("deep", "00:31", "01:19", 2880), ("awake", "01:19", "01:20", 60), ("rem", "01:20", "01:40", 1200),
+            ]
+            for (stage, from, to, seconds) in segments {
+                try db.execute(
+                    sql: "INSERT INTO sleep_stage (date, start_gmt, end_gmt, start_local, end_local, stage, duration_s) VALUES ('2026-12-16', ?, ?, ?, ?, ?, ?)",
+                    arguments: ["2026-12-15T" + from, "2026-12-15T" + to, "2026-12-16T\(from):00", "2026-12-16T\(to):00", stage, seconds]
+                )
+            }
+        }
+
+        let latest = try await harness.call("sleep_stages")
+        let nights = (latest.json as? [String: Any])?["nights"] as? [[String: Any]] ?? []
+        #expect(nights.count == 1)
+        let night = try #require(nights.first)
+        #expect(night["date"] as? String == "2026-12-16")
+        #expect(night["bedtime"] as? String == "2026-12-16T00:20:00")
+        #expect(night["sleep_h"] as? Double == 7.5)
+        let stretches = rows(night["segments"])
+        #expect(stretches.map { $0["stage"] as? String } == ["light", "deep", "awake", "rem"])
+        #expect(stretches.first?["start"] as? String == "2026-12-16T00:20")
+        #expect(stretches.first?["end"] as? String == "2026-12-16T00:31")
+        #expect(stretches.first?["min"] as? Double == 11)
+        let summary = night["summary"] as? [String: Any]
+        #expect(summary?["first_deep_after_min"] as? Double == 11)
+        #expect(summary?["first_rem_after_min"] as? Double == 60)
+        #expect(summary?["awake_periods"] as? Int == 1)
+        #expect(summary?["longest_sleep_min"] as? Double == 59)
+        #expect(summary?["deep_min"] as? Double == 48)
+
+        let range = try await harness.call("sleep_stages", ["from": "2026-12-14", "to": "2026-12-16"])
+        let three = (range.json as? [String: Any])?["nights"] as? [[String: Any]] ?? []
+        #expect(three.map { $0["date"] as? String } == ["2026-12-14", "2026-12-15", "2026-12-16"])
+        #expect((three.first?["missing"] as? String)?.hasPrefix("Not downloaded yet") == true)
+        #expect((three[1]["missing"] as? String)?.contains("no stage timeline") == true)
+        #expect(three[2]["missing"] == nil)
+
+        let archived = try await harness.call("sleep_stages", ["date": "2026-10-01"])
+        let old = ((archived.json as? [String: Any])?["nights"] as? [[String: Any]])?.first
+        #expect((old?["missing"] as? String)?.contains("archived") == true)
+        #expect((old?["missing"] as? String)?.contains("20 archived days a day") == true)
+
+        #expect(try await harness.call("sleep_stages", ["date": "2026-12-16", "from": "2026-12-14"]).isError)
+        #expect(try await harness.call("sleep_stages", ["from": "2026-11-01", "to": "2026-12-16"]).isError)
+        let none = try await harness.call("sleep_stages", ["date": "2026-12-01"])
+        #expect(((none.json as? [String: Any])?["note"] as? String)?.contains("No sleep") == true)
+
+        let off = try Harness()
+        try await off.database.writer.write { db in
+            try db.execute(sql: "INSERT INTO sleep (date, duration_s) VALUES ('2026-12-16', 27000)")
+        }
+        let offNight = (((try await off.call("sleep_stages")).json as? [String: Any])?["nights"] as? [[String: Any]])?.first
+        #expect((offNight?["missing"] as? String)?.contains("Connect web is off") == true)
+
+        let sleep = try await harness.call("sleep", ["from": "2026-12-15"])
+        let flags = rows((sleep.json as? [String: Any])?["nights"]).map { $0["timeline"] as? Int }
+        #expect(flags == [0, 1])
+        let overview = try await harness.call("vault_overview")
+        let coverage = ((overview.json as? [String: Any])?["coverage"] as? [String: Any])?["sleep_stage"] as? [String: Any]
+        #expect(coverage?["rows"] as? Int == 4)
+        let schema = try await harness.call("describe_schema")
+        #expect(((schema.json as? [String: Any])?["notes"] as? [String: Any])?["sleep_stage"] != nil)
     }
 
     @Test("Slow queries are stopped by the timeout")
