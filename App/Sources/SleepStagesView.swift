@@ -8,6 +8,9 @@ struct SleepStagesView: View {
     static let rowHeight: CGFloat = 30
     static let axisHeight: CGFloat = 16
     static let labelColumn: CGFloat = 44
+    static let ring: CGFloat = 1.5
+    static let filletRadius: CGFloat = 3
+    static let minimumWidth: CGFloat = 2
 
     struct Block {
         let stage: SleepStage
@@ -80,48 +83,89 @@ struct SleepStagesView: View {
         let rects = blocks.map { block -> CGRect in
             var minX = x(block.start)
             var maxX = x(block.end)
-            if maxX - minX < 3.5 {
+            if maxX - minX < Self.minimumWidth {
                 let middle = (minX + maxX) / 2
-                minX = middle - 1.75
-                maxX = middle + 1.75
+                minX = middle - Self.minimumWidth / 2
+                maxX = middle + Self.minimumWidth / 2
             }
             return CGRect(x: minX, y: midY(block.stage) - height / 2, width: maxX - minX, height: height)
         }
+        let outers = rects.map { $0.insetBy(dx: -Self.ring, dy: -Self.ring) }
 
         var halo = context
-        halo.opacity = 0.6
+        halo.opacity = 0.5
         halo.drawLayer { layer in
-            for (previous, next) in zip(blocks, blocks.dropFirst()) {
-                let position = x(next.start)
-                let from = midY(previous.stage)
-                let to = midY(next.stage)
-                guard from != to else {
+            var fillets: [(Path, Color)] = []
+            for index in blocks.indices.dropFirst() {
+                let previous = index - 1
+                guard rects[previous].midY != rects[index].midY else {
                     continue
                 }
-                let column = CGRect(x: position - 1.5, y: min(from, to), width: 3, height: abs(to - from))
+                let down = rects[index].midY > rects[previous].midY
+                let position = x(blocks[index].start)
+                let fromEdge = down ? outers[previous].maxY : outers[previous].minY
+                let toEdge = down ? outers[index].minY : outers[index].maxY
+                let column = CGRect(
+                    x: position - Self.ring,
+                    y: min(rects[previous].midY, rects[index].midY),
+                    width: Self.ring * 2,
+                    height: abs(rects[index].midY - rects[previous].midY)
+                )
                 layer.fill(
-                    Path(roundedRect: column, cornerRadius: 1.5),
+                    Path(column),
                     with: .linearGradient(
-                        Gradient(colors: [Self.fill(previous.stage), Self.fill(next.stage)]),
-                        startPoint: CGPoint(x: position, y: from),
-                        endPoint: CGPoint(x: position, y: to)
+                        Gradient(colors: [Self.fill(blocks[previous].stage), Self.fill(blocks[index].stage)]),
+                        startPoint: CGPoint(x: position, y: fromEdge),
+                        endPoint: CGPoint(x: position, y: toEdge)
                     )
                 )
+                let fromRoom = position - Self.ring - outers[previous].minX - Self.radius(rects[previous]) - Self.ring
+                fillets.append((
+                    Self.fillet(corner: CGPoint(x: position - Self.ring, y: fromEdge), towardX: -1, towardY: down ? 1 : -1, radius: min(Self.filletRadius, fromRoom)),
+                    Self.fill(blocks[previous].stage)
+                ))
+                let toRoom = outers[index].maxX - Self.radius(rects[index]) - Self.ring - position - Self.ring
+                fillets.append((
+                    Self.fillet(corner: CGPoint(x: position + Self.ring, y: toEdge), towardX: 1, towardY: down ? -1 : 1, radius: min(Self.filletRadius, toRoom)),
+                    Self.fill(blocks[index].stage)
+                ))
             }
-            for (block, rect) in zip(blocks, rects) {
-                let ring = rect.insetBy(dx: -2.5, dy: -2.5)
+            for index in blocks.indices {
                 layer.fill(
-                    Path(roundedRect: ring, cornerRadius: min(4, rect.width / 2) + 2.5),
-                    with: .color(Self.fill(block.stage))
+                    Path(roundedRect: outers[index], cornerRadius: Self.radius(rects[index]) + Self.ring),
+                    with: .color(Self.fill(blocks[index].stage))
                 )
+            }
+            for (path, color) in fillets {
+                layer.fill(path, with: .color(color))
             }
         }
 
         for (block, rect) in zip(blocks, rects) {
-            let shape = Path(roundedRect: rect, cornerRadius: min(4, rect.width / 2))
-            context.fill(shape, with: .color(Self.fill(block.stage)))
-            context.stroke(shape, with: .color(Self.edge(block.stage)), lineWidth: 1.2)
+            context.fill(Path(roundedRect: rect, cornerRadius: Self.radius(rect)), with: .color(Self.fill(block.stage)))
         }
+    }
+
+    static func radius(_ rect: CGRect) -> CGFloat {
+        min(3, rect.width / 2, rect.height / 2)
+    }
+
+    static func fillet(corner: CGPoint, towardX: CGFloat, towardY: CGFloat, radius: CGFloat) -> Path {
+        var path = Path()
+        guard radius > 0 else {
+            return path
+        }
+        let bend = radius * 0.448
+        path.move(to: CGPoint(x: corner.x + towardX * radius, y: corner.y - towardY))
+        path.addLine(to: CGPoint(x: corner.x, y: corner.y - towardY))
+        path.addLine(to: CGPoint(x: corner.x, y: corner.y + towardY * radius))
+        path.addCurve(
+            to: CGPoint(x: corner.x + towardX * radius, y: corner.y),
+            control1: CGPoint(x: corner.x, y: corner.y + towardY * bend),
+            control2: CGPoint(x: corner.x + towardX * bend, y: corner.y)
+        )
+        path.closeSubpath()
+        return path
     }
 
     func midY(_ stage: SleepStage) -> CGFloat {
@@ -184,21 +228,11 @@ struct SleepStagesView: View {
 
     static func fill(_ stage: SleepStage) -> Color {
         switch stage {
-        case .deep: return Color(red: 0.37, green: 0.36, blue: 0.88)
-        case .light: return Color(red: 0.23, green: 0.55, blue: 0.98)
-        case .rem: return Color(red: 0.42, green: 0.82, blue: 0.99)
-        case .awake: return Color(red: 0.98, green: 0.45, blue: 0.36)
+        case .deep: return Color(red: 0.365, green: 0.361, blue: 0.871)
+        case .light: return Color(red: 0.247, green: 0.557, blue: 0.969)
+        case .rem: return Color(red: 0.427, green: 0.816, blue: 0.976)
+        case .awake: return Color(red: 0.929, green: 0.447, blue: 0.341)
         case .unknown: return .gray
-        }
-    }
-
-    static func edge(_ stage: SleepStage) -> Color {
-        switch stage {
-        case .deep: return Color(red: 0.22, green: 0.21, blue: 0.58)
-        case .light: return Color(red: 0.11, green: 0.33, blue: 0.68)
-        case .rem: return Color(red: 0.19, green: 0.53, blue: 0.74)
-        case .awake: return Color(red: 0.72, green: 0.26, blue: 0.19)
-        case .unknown: return Color(white: 0.35)
         }
     }
 
