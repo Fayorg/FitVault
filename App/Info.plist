@@ -6,6 +6,21 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>FitVault</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>FitVault backup</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>ch.eliebaier.fitvault.backup</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,10 +39,21 @@
 	<string>public.app-category.healthcare-fitness</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>FitVault connects to your watch's heart rate broadcast to show your live heart rate in the menu bar.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Elie Baier. GPL-3.0.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>FitVault copies your backups to a NAS or server on your network if you add one.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>FitVault copies your backups to a network drive if you add one.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>FitVault copies your backups to an external disk if you add one.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>
@@ -36,5 +62,25 @@
 	<string>$(SPARKLE_PUBLIC_KEY)</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>FitVault backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>ch.eliebaier.fitvault.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>fitvault</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

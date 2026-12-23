@@ -45,6 +45,25 @@ targets:
         LSApplicationCategoryType: public.app-category.healthcare-fitness
         NSHumanReadableCopyright: Copyright © 2026 Elie Baier. GPL-3.0.
         NSBluetoothAlwaysUsageDescription: FitVault connects to your watch's heart rate broadcast to show your live heart rate in the menu bar.
+        NSLocalNetworkUsageDescription: FitVault copies your backups to a NAS or server on your network if you add one.
+        NSNetworkVolumesUsageDescription: FitVault copies your backups to a network drive if you add one.
+        NSRemovableVolumesUsageDescription: FitVault copies your backups to an external disk if you add one.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: ch.eliebaier.fitvault.backup
+            UTTypeDescription: FitVault backup
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - fitvault
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: FitVault backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes:
+              - ch.eliebaier.fitvault.backup
         SUFeedURL: https://github.com/Fayorg/FitVault/releases/latest/download/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true

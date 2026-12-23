@@ -37,9 +37,14 @@ final class AppModel {
     var lastSyncAt: Date?
     var lastOutcome: String?
     var lastError: String?
-    var lastBackupAt: Date?
-    var backupError: String?
+    var backupState = BackupState()
+    var backupNotices: [BackupNotice] = []
+    var backupActivity: BackupActivity?
+    var backupMessage: String?
     var backingUp = false
+    var restoringBackup = false
+    var readableBackupsPlace: BackupPlace?
+    var backupToRestore: URL?
     var today = TodayCard()
     var status: VaultStatus?
     var updateAvailable = false
@@ -59,6 +64,7 @@ final class AppModel {
     private var schedulerTask: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
     private var wasOffline = false
+    private var backupCheckTask: Task<Void, Never>?
     private var consecutiveFailures = 0
     private var observers: [NSObjectProtocol] = []
 
@@ -82,7 +88,7 @@ final class AppModel {
         if syncing {
             return "arrow.triangle.2.circlepath"
         }
-        if lastError != nil || backupError != nil {
+        if lastError != nil || !backupNotices.isEmpty {
             return "exclamationmark.triangle"
         }
         return "heart.text.square"
@@ -124,11 +130,8 @@ final class AppModel {
     }
 
     func update(_ change: (inout Settings) -> Void) {
-        var copy = settings
-        change(&copy)
         do {
-            try vault.save(copy)
-            settings = copy
+            settings = try vault.updateSettings(change)
             configureWatch()
         } catch {
             lastError = "Could not save settings: \(error.localizedDescription)"
@@ -164,7 +167,7 @@ final class AppModel {
     }
 
     func tick() async {
-        guard !needsOnboarding, !syncing, !connectWebSigningIn else {
+        guard !needsOnboarding, !syncing, !connectWebSigningIn, !restoringBackup else {
             return
         }
         let due = nextSyncAt.map { $0 <= Date() } ?? true
@@ -172,7 +175,7 @@ final class AppModel {
             sync()
             return
         }
-        await backupIfDue()
+        await backUpIfDue()
         checkKeyExpiry()
         checkConnectWeb()
     }
@@ -183,6 +186,11 @@ final class AppModel {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(60))
                 await self.tick()
+            }
+        })
+        observers.append(center.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                self.checkBackupsSoon()
             }
         })
         let monitor = NWPathMonitor()
@@ -202,11 +210,24 @@ final class AppModel {
         } else if wasOffline {
             wasOffline = false
             Task { await tick() }
+        } else {
+            checkBackupsSoon()
+        }
+    }
+
+    private func checkBackupsSoon() {
+        backupCheckTask?.cancel()
+        backupCheckTask = Task {
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else {
+                return
+            }
+            await backUpIfDue()
         }
     }
 
     func sync(backfill: Bool = true) {
-        guard !syncing, !connectWebSigningIn, let database else {
+        guard !syncing, !connectWebSigningIn, !restoringBackup, let database else {
             return
         }
         guard settings.historyStart != nil else {
@@ -325,7 +346,7 @@ final class AppModel {
         connectWebError = report.sourceErrors[.connectWeb] ?? webFailures.values.sorted().first
         await refresh()
         checkConnectWeb()
-        await backupIfDue()
+        await backUpIfDue()
     }
 
     private func clearDownloadEstimate() {
@@ -399,42 +420,9 @@ final class AppModel {
         } catch {
             lastError = "Could not read the vault: \(error.localizedDescription)"
         }
-        lastBackupAt = backupManager()?.latest?.createdAt
+        refreshBackups()
         if settings.connectWebEnabled {
             await refreshConnectWeb()
-        }
-    }
-
-    func backupManager() -> BackupManager? {
-        guard let database else {
-            return nil
-        }
-        return BackupManager(database: database, paths: vault.paths, settings: settings)
-    }
-
-    func backupIfDue() async {
-        guard !backingUp, !syncing, settings.historyStart != nil else {
-            return
-        }
-        if let lastBackupAt, Date().timeIntervalSince(lastBackupAt) < 20 * 3600 {
-            return
-        }
-        await backupNow()
-    }
-
-    func backupNow() async {
-        guard let manager = backupManager(), !backingUp else {
-            return
-        }
-        backingUp = true
-        defer { backingUp = false }
-        do {
-            let result = try await manager.backup()
-            lastBackupAt = result.snapshot.createdAt
-            backupError = nil
-        } catch {
-            backupError = error.localizedDescription
-            notify("FitVault backup failed", body: error.localizedDescription)
         }
     }
 
