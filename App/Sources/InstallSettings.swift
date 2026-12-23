@@ -74,27 +74,45 @@ struct CommandLineToolSection: View {
 
 struct UninstallSection: View {
     @Environment(AppModel.self) private var model
+    @State private var asking = false
+    @State private var removesData: Bool?
     @State private var working = false
 
     var body: some View {
         Section {
             SettingsRow(
                 title: "Uninstall FitVault",
-                detail: "Removes the app, its login item, its AI app connections and the fitvault command. Your data stays unless you choose to remove it too."
+                detail: "Removes the app, its login item, its AI app connections and the fitvault command. You choose whether your data stays on this Mac."
             ) {
-                Button("Uninstall…") {
-                    working = true
-                    Task {
-                        await Uninstaller.confirmAndRun(model: model)
-                        working = false
+                if working {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Button("Uninstall…") {
+                        asking = true
                     }
+                    .disabled(model.syncing)
                 }
-                .disabled(model.syncing || working)
+            }
+            .sheet(isPresented: $asking, onDismiss: uninstall) {
+                UninstallSheet { removesData = $0 }
             }
         } footer: {
             if model.syncing {
                 SettingsNote("Available when the current sync finishes.")
             }
+        }
+    }
+
+    func uninstall() {
+        guard let removingData = removesData else {
+            return
+        }
+        removesData = nil
+        working = true
+        Task {
+            await Uninstaller.run(model: model, removingData: removingData)
+            working = false
         }
     }
 }
