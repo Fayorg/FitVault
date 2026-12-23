@@ -39,6 +39,14 @@ public struct Vault: Sendable {
         try settings.save(to: paths.settings)
     }
 
+    @discardableResult
+    public func updateSettings(_ change: (inout Settings) throws -> Void) throws -> Settings {
+        var settings = try loadSettings()
+        try change(&settings)
+        try save(settings)
+        return settings
+    }
+
     public func openDatabase() throws -> AppDatabase {
         try paths.prepare()
         return try AppDatabase.open(at: paths.database)

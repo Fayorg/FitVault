@@ -9,7 +9,7 @@ struct FitVaultCommand: AsyncParsableCommand {
         commandName: "fitvault",
         abstract: "Keep a local, private copy of your Garmin Connect data.",
         version: Vault.version,
-        subcommands: [SyncCommand.self, SetupCommand.self, StatusCommand.self, ExportCommand.self, BackupCommand.self, KeyCommand.self, ConnectCommand.self, AICommand.self, DatabaseCommand.self, FitCommand.self]
+        subcommands: [SyncCommand.self, SetupCommand.self, StatusCommand.self, ExportCommand.self, BackupCommand.self, RestoreCommand.self, KeyCommand.self, ConnectCommand.self, AICommand.self, DatabaseCommand.self, FitCommand.self]
     )
 }
 
@@ -45,5 +45,25 @@ enum Console {
         print(message, terminator: "")
         fflush(stdout)
         return readLine()?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func secret(_ message: String) -> String? {
+        let value: String?
+        if isInteractive {
+            var buffer = [CChar](repeating: 0, count: 4096)
+            value = readpassphrase(message, &buffer, buffer.count, 0).map { String(cString: $0) }
+            buffer.withUnsafeMutableBufferPointer { pointer in
+                for index in pointer.indices {
+                    pointer[index] = 0
+                }
+            }
+        } else {
+            value = readLine(strippingNewline: true)
+        }
+        return value
+    }
+
+    static func confirm(_ message: String) -> Bool {
+        ["y", "yes"].contains((prompt("\(message) [y/N] ") ?? "").lowercased())
     }
 }

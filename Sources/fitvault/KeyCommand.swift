@@ -44,18 +44,7 @@ struct KeyCommand: AsyncParsableCommand {
         static let configuration = CommandConfiguration(commandName: "set", abstract: "Store the API key in the macOS Keychain (read from the terminal or stdin).")
 
         func run() async throws {
-            let value: String?
-            if Console.isInteractive {
-                var buffer = [CChar](repeating: 0, count: 4096)
-                value = readpassphrase("Garmin Personal API key: ", &buffer, buffer.count, 0).map { String(cString: $0) }
-                buffer.withUnsafeMutableBufferPointer { pointer in
-                    for index in pointer.indices {
-                        pointer[index] = 0
-                    }
-                }
-            } else {
-                value = readLine(strippingNewline: true)
-            }
+            let value = Console.secret("Garmin Personal API key: ")
             guard let key = value?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
                 throw ValidationError("No key was entered.")
             }
