@@ -26,8 +26,7 @@ public struct BackupConnector: BackupConnecting {
     }
 
     static func mountFolder(_ place: BackupPlace) -> URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
-        return caches.appendingPathComponent("\(Paths.bundleIdentifier)/mounts/\(place.id)", isDirectory: true)
+        SMBShare.mountRoot.appendingPathComponent("\(Paths.bundleIdentifier)/mounts/\(place.id)", isDirectory: true)
     }
 
     public func open(_ place: BackupPlace, automatic: Bool) async throws -> any BackupStore {

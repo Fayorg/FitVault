@@ -3,11 +3,13 @@ import Foundation
 
 public struct FolderStore: BackupStore {
     public let root: URL
+    let share: URL?
     let timeout: TimeInterval?
     let onClose: (@Sendable () async -> Void)?
 
-    public init(root: URL, timeout: TimeInterval? = nil, onClose: (@Sendable () async -> Void)? = nil) {
+    public init(root: URL, share: URL? = nil, timeout: TimeInterval? = nil, onClose: (@Sendable () async -> Void)? = nil) {
         self.root = root
+        self.share = share
         self.timeout = timeout
         self.onClose = onClose
     }
@@ -29,6 +31,9 @@ public struct FolderStore: BackupStore {
     }
 
     func requireRoot() throws {
+        if let share, !SMBShare.isMounted(share) {
+            throw BackupStoreError.unreachable("The connection to the backup folder was lost.")
+        }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw BackupStoreError.unreachable("\(root.path) isn't available. Is the disk connected?")
@@ -65,7 +70,7 @@ public struct FolderStore: BackupStore {
             try? manager.removeItem(at: partial)
             do {
                 try Self.copy(file, to: partial, progress: progress)
-                guard try Self.digest(partial) == Self.digest(file) else {
+                guard try FileDigest.sha256(partial, uncached: true) == FileDigest.sha256(file) else {
                     throw BackupStoreError.failed("The copy of \(target.lastPathComponent) doesn't match the original.")
                 }
                 try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: partial.path)
@@ -120,6 +125,7 @@ public struct FolderStore: BackupStore {
         }
         let output = try FileHandle(forWritingTo: target)
         defer { try? output.close() }
+        _ = fcntl(output.fileDescriptor, F_NOCACHE, 1)
         var total: Int64 = 0
         while let data = try input.read(upToCount: chunk), !data.isEmpty {
             try output.write(contentsOf: data)
@@ -127,10 +133,6 @@ public struct FolderStore: BackupStore {
             progress(total)
         }
         try output.synchronize()
-    }
-
-    static func digest(_ file: URL) throws -> SHA256.Digest {
-        try FileDigest.sha256(file)
     }
 
     static func translated(_ error: any Error) -> BackupStoreError {
@@ -162,8 +164,8 @@ public struct FolderStore: BackupStore {
 }
 
 public enum FileDigest {
-    public static func sha256(_ file: URL) throws -> SHA256.Digest {
-        try digest(file, SHA256())
+    public static func sha256(_ file: URL, uncached: Bool = false) throws -> SHA256.Digest {
+        try digest(file, SHA256(), uncached: uncached)
     }
 
     public static func hex(_ file: URL) throws -> String {
@@ -174,10 +176,13 @@ public enum FileDigest {
         digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    static func digest<Hash: HashFunction>(_ file: URL, _ hash: Hash) throws -> Hash.Digest {
+    static func digest<Hash: HashFunction>(_ file: URL, _ hash: Hash, uncached: Bool = false) throws -> Hash.Digest {
         var hash = hash
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
+        if uncached {
+            _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
+        }
         while let data = try handle.read(upToCount: 1 << 20), !data.isEmpty {
             hash.update(data: data)
         }

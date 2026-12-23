@@ -24,6 +24,30 @@ struct LocalStoreTests {
         #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 
+    @Test("Nothing is written to the empty folder left behind by a lost share")
+    func lostShare() async throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let share = scratch.url.appendingPathComponent("Share")
+        try FileManager.default.createDirectory(at: share, withIntermediateDirectories: true)
+        let store = FolderStore(root: share, share: share)
+        await #expect(throws: BackupStoreError.unreachable("The connection to the backup folder was lost.")) {
+            try await store.write(Data("a".utf8), to: "FitVault/a")
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: share.path).isEmpty)
+    }
+
+    @Test("A failed connection to a NAS leaves nothing behind")
+    func failedMount() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        let mounts = scratch.url.appendingPathComponent("mounts")
+        #expect(throws: BackupStoreError.signIn("No")) {
+            _ = try MountLease(mounts.appendingPathComponent("nas")) { throw BackupStoreError.signIn("No") }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: mounts.path).isEmpty)
+    }
+
     @Test("A folder that can't be written to is refused")
     func readOnlyFolder() async throws {
         let scratch = try Scratch()
@@ -112,6 +136,15 @@ struct LocalStoreTests {
         }
     }
 
+    @Test("Shares are mounted where macOS allows it: outside the Library, without symlinks")
+    func mountRoot() {
+        let path = SMBShare.mountRoot.path
+        #expect(!path.contains("/Library/"))
+        #expect(realpath(path, nil).map { String(cString: $0) } == path)
+        #expect(SMBShare.error(EPERM, address: SMBAddress.sample) != .signIn("nas.local didn't accept the user name or password."))
+        #expect(SMBShare.error(EAUTH, address: SMBAddress.sample) == .signIn("nas.local didn't accept the user name or password."))
+    }
+
     @Test("SMB addresses are read in the usual spellings")
     func smbAddresses() throws {
         let plain = try SMBAddress("smb://nas.local/backups/deep folder")
@@ -141,5 +174,11 @@ struct LocalStoreTests {
         close(descriptor)
         #expect(await HostProbe.check(host: "127.0.0.1", port: port) == .unreachable)
         #expect(await HostProbe.ipv4(of: "localhost") == "127.0.0.1")
+    }
+}
+
+extension SMBAddress {
+    static var sample: SMBAddress {
+        try! SMBAddress("smb://nas.local/backups")
     }
 }
