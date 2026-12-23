@@ -34,7 +34,7 @@ struct BrowserSignInTests {
 
     @Test("The loopback callback listens on 127.0.0.1, ignores other requests and takes the first ticket")
     func loopback() async throws {
-        let callback = try LoopbackCallback()
+        let callback = LoopbackCallback()
         let port = try await callback.start()
         defer { callback.stop() }
         let session = URLSession(configuration: .ephemeral)
@@ -49,7 +49,7 @@ struct BrowserSignInTests {
 
     @Test("Waiting for the browser times out")
     func timeout() async throws {
-        let callback = try LoopbackCallback()
+        let callback = LoopbackCallback()
         _ = try await callback.start()
         defer { callback.stop() }
         await #expect(throws: ConnectWebError.signInTimedOut) {

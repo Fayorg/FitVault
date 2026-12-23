@@ -21,9 +21,11 @@ let package = Package(
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1"),
     ],
     targets: [
+        .target(name: "BrowserCallback"),
         .target(
             name: "GarminConnectWeb",
             dependencies: [
+                "BrowserCallback",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
             ]
         ),
