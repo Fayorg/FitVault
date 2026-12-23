@@ -139,6 +139,25 @@ struct BackupRunnerTests {
         #expect(bench.state["this-mac"].backups == 2)
     }
 
+    @Test("Each place can keep its own number of backups")
+    func ownRetention() async throws {
+        let bench = try BackupBench()
+        try await bench.seed()
+        try bench.addRemote()
+        try bench.vault.updateSettings {
+            var place = $0.backupPlace("nas")!
+            place.keepDaily = 1
+            place.keepWeekly = 0
+            $0.setBackupPlace(place)
+        }
+        for day in ["2026-12-14", "2026-12-15", "2026-12-16"] {
+            bench.setToday(day)
+            _ = try await bench.runner.run()
+        }
+        #expect(bench.state["this-mac"].backups == 3)
+        #expect(bench.state["nas"].backups == 1)
+    }
+
     @Test("A place that fails doesn't stop the others")
     func failingPlace() async throws {
         let bench = try BackupBench()
@@ -392,6 +411,19 @@ struct BackupPlannerTests {
         #expect(settings.backupPlaces.last?.schedule == .weekly)
         let again = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(settings))
         #expect(again == settings)
+    }
+
+    @Test("Only changes to the connection need a new test")
+    func connection() {
+        var place = BackupPlace(id: "nas", kind: .smb, name: "NAS")
+        place.address = "smb://nas.local/backups"
+        var changed = place
+        changed.name = "Home"
+        changed.schedule = .weekly
+        changed.keepDaily = 3
+        #expect(changed.connects(like: place))
+        changed.address = "smb://nas.local/other"
+        #expect(!changed.connects(like: place))
     }
 
     @Test("Server addresses are split into host and port")

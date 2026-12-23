@@ -269,8 +269,8 @@ public struct BackupRunner: Sendable {
         }
         let keep = BackupRetention.retained(
             backups.map(\.date),
-            daily: max(1, settings.backupDailyRetention),
-            weekly: max(0, settings.backupWeeklyRetention),
+            daily: max(1, contents.place.keepDaily ?? settings.backupDailyRetention),
+            weekly: max(0, contents.place.keepWeekly ?? settings.backupWeeklyRetention),
             calendar: BackupRetention.calendar(timeZone)
         )
         var kept: [StoredBackup] = []

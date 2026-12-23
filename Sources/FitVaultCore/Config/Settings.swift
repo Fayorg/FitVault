@@ -46,6 +46,7 @@ public struct Settings: Codable, Sendable, Hashable {
     public var downloadActivityFiles: Bool
     public var backupPlaces: [BackupPlace]
     public var backupEncryption: BackupKeyHeader?
+    public var recoveryWordsSavedAt: Date?
     public var vaultID: String?
     public var backupDailyRetention: Int
     public var backupWeeklyRetention: Int
@@ -69,6 +70,7 @@ public struct Settings: Codable, Sendable, Hashable {
         downloadActivityFiles: Bool = true,
         backupPlaces: [BackupPlace] = [.thisMac],
         backupEncryption: BackupKeyHeader? = nil,
+        recoveryWordsSavedAt: Date? = nil,
         vaultID: String? = nil,
         backupDailyRetention: Int = 14,
         backupWeeklyRetention: Int = 8,
@@ -91,6 +93,7 @@ public struct Settings: Codable, Sendable, Hashable {
         self.downloadActivityFiles = downloadActivityFiles
         self.backupPlaces = backupPlaces
         self.backupEncryption = backupEncryption
+        self.recoveryWordsSavedAt = recoveryWordsSavedAt
         self.vaultID = vaultID
         self.backupDailyRetention = backupDailyRetention
         self.backupWeeklyRetention = backupWeeklyRetention
@@ -120,6 +123,7 @@ public struct Settings: Codable, Sendable, Hashable {
             oldFolder: try? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .backupFolder)
         )
         backupEncryption = try? container.decodeIfPresent(BackupKeyHeader.self, forKey: .backupEncryption)
+        recoveryWordsSavedAt = try? container.decodeIfPresent(Date.self, forKey: .recoveryWordsSavedAt)
         vaultID = try container.decodeIfPresent(String.self, forKey: .vaultID)
         backupDailyRetention = try container.decodeIfPresent(Int.self, forKey: .backupDailyRetention) ?? defaults.backupDailyRetention
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
@@ -178,6 +182,7 @@ public struct Settings: Codable, Sendable, Hashable {
         var copy = self
         copy.backupPlaces = [.thisMac]
         copy.backupEncryption = nil
+        copy.recoveryWordsSavedAt = nil
         copy.vaultID = nil
         copy.watchConnection = false
         copy.watchIdentifier = nil
@@ -190,6 +195,7 @@ public struct Settings: Codable, Sendable, Hashable {
         var copy = backup
         copy.backupPlaces = backupPlaces
         copy.backupEncryption = backupEncryption
+        copy.recoveryWordsSavedAt = recoveryWordsSavedAt
         copy.vaultID = vaultID
         copy.watchConnection = watchConnection
         copy.watchIdentifier = watchIdentifier

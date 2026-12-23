@@ -38,6 +38,7 @@ public struct BackupLogCount: Sendable, Hashable {
 public struct RestorePreview: Sendable, Hashable {
     public let date: Date
     public let mac: String
+    public let isFromThisMac: Bool
     public let appVersion: String
     public let isEncrypted: Bool
     public let hasSettings: Bool
@@ -156,6 +157,7 @@ public struct RestoreManager: Sendable {
         return RestorePreview(
             date: backup.date,
             mac: backup.manifest.mac,
+            isFromThisMac: backup.manifest.mac == mac,
             appVersion: backup.manifest.appVersion,
             isEncrypted: backup.isEncrypted,
             hasSettings: backup.settings != nil,

@@ -63,7 +63,7 @@ public enum RecoveryWords {
     }
 
     public static func completed(_ word: String) -> String? {
-        let word = word.lowercased()
+        let word = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if positions[word] != nil {
             return word
         }

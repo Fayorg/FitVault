@@ -54,6 +54,24 @@ public enum Keychain {
         }
     }
 
+    public static func accounts(prefix: String, service: String = Keychain.service) throws -> [String] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return []
+        }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else {
+            throw KeychainError(status: status)
+        }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix(prefix) }.sorted()
+    }
+
     public static func delete(account: String, service: String = Keychain.service) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -67,8 +85,12 @@ public enum Keychain {
     }
 }
 
-public struct KeychainError: Error, CustomStringConvertible {
+public struct KeychainError: Error, LocalizedError, CustomStringConvertible {
     public let status: OSStatus
+
+    public var errorDescription: String? {
+        description
+    }
 
     public var description: String {
         let message = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"

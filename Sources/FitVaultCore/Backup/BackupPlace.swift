@@ -39,6 +39,10 @@ public struct BackupNetwork: Codable, Sendable, Hashable, Identifiable {
         self.id = id
         self.name = name
     }
+
+    public static func current() -> [BackupNetwork] {
+        CurrentNetwork.routers().map { BackupNetwork(id: $0.fingerprint, name: "Router \($0.address)") }
+    }
 }
 
 public enum S3Provider: String, Codable, Sendable, CaseIterable, Hashable {
@@ -126,7 +130,7 @@ public struct BackupPlace: Codable, Sendable, Hashable, Identifiable {
             }
         }
 
-        public var provider: OAuthProvider? {
+        var provider: OAuthProvider? {
             switch self {
             case .googleDrive: return AppRegistrations.google
             case .oneDrive: return AppRegistrations.microsoft
@@ -141,6 +145,10 @@ public struct BackupPlace: Codable, Sendable, Hashable, Identifiable {
 
         public var leavesThisMac: Bool {
             self != .thisMac
+        }
+
+        public var needsBrowser: Bool {
+            provider != nil
         }
 
         public var isNearby: Bool {
@@ -176,6 +184,8 @@ public struct BackupPlace: Codable, Sendable, Hashable, Identifiable {
     public var bucket: String?
     public var region: String?
     public var networks: [BackupNetwork]?
+    public var keepDaily: Int?
+    public var keepWeekly: Int?
     public var root: String?
     public var mac: String?
     public var marker: String?
@@ -196,6 +206,13 @@ public struct BackupPlace: Codable, Sendable, Hashable, Identifiable {
     public static func folder(_ path: String, id: String = folderID) -> BackupPlace {
         let expanded = (path as NSString).expandingTildeInPath
         return BackupPlace(id: id, kind: .folder, name: URL(fileURLWithPath: expanded).lastPathComponent, path: expanded)
+    }
+
+    public func connects(like other: BackupPlace) -> Bool {
+        func connection(_ place: BackupPlace) -> [String?] {
+            [place.kind.rawValue, place.path, place.address, place.secondAddress, place.port.map(String.init), place.user, place.keyFile, place.provider?.rawValue, place.bucket, place.region]
+        }
+        return connection(self) == connection(other)
     }
 
     public var secretAccount: String {

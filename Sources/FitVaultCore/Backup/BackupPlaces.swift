@@ -32,6 +32,25 @@ public struct BackupPlaces: Sendable {
         if place.kind == .sftp, (place.hostKeys ?? []).isEmpty {
             place.hostKeys = try await scan(place)
         }
+        do {
+            try await writeTestFile(place, secret: secret)
+            return place
+        } catch {
+            guard let user = place.user, place.kind == .webdav, let address = place.address, !address.contains("/remote.php/"),
+                  let nextcloud = try? WebDAVStore.nextcloudAddress(address, user: user)
+            else {
+                throw error
+            }
+            place.address = nextcloud
+            do {
+                try await writeTestFile(place, secret: secret)
+                return place
+            } catch {}
+            throw error
+        }
+    }
+
+    private func writeTestFile(_ place: BackupPlace, secret: String?) async throws {
         let store = try await open(place, secret: secret)
         do {
             let name = ".test-\(UUID().uuidString.prefix(8).lowercased())"
@@ -43,7 +62,6 @@ public struct BackupPlaces: Sendable {
             }
             try await store.delete(path)
             await store.close()
-            return place
         } catch {
             await store.close()
             throw error
@@ -112,6 +130,31 @@ public struct BackupPlaces: Sendable {
         return saved
     }
 
+    public static func isServerChanged(_ error: any Error) -> Bool {
+        if case BackupStoreError.serverChanged = error {
+            return true
+        }
+        return false
+    }
+
+    public func suggestedSecondAddress(_ place: BackupPlace) async -> String? {
+        guard place.kind.isNearby, (place.secondAddress ?? "").isEmpty, let address = place.address else {
+            return nil
+        }
+        let host = place.kind == .smb ? try? SMBAddress(address).host : try? BackupConnector.hostAndPort(address).0
+        guard let host, host.lowercased().hasSuffix(".local") else {
+            return nil
+        }
+        return await HostProbe.ipv4(of: host)
+    }
+
+    public func signIn(_ kind: BackupPlace.Kind, open: @Sendable (URL) async throws -> Void) async throws -> String {
+        guard let provider = kind.provider else {
+            throw BackupStoreError.refused("\(kind.title) has no browser sign-in.")
+        }
+        return try await OAuthSignIn(provider: provider).run(open: open).encoded
+    }
+
     public func remove(_ id: String) throws {
         guard let place = try vault.loadSettings().backupPlace(id), place.kind != .thisMac else {
             return
@@ -170,7 +213,12 @@ public struct BackupEncryption: Sendable {
     public func turnOn(_ key: BackupKey, passphrase: String) throws {
         let header = try key.locked(with: passphrase, iterations: iterations)
         try BackupKeyring(secrets: secrets).save(key)
-        try vault.updateSettings { $0.backupEncryption = header }
+        try vault.updateSettings {
+            if $0.backupEncryption?.keyID != header.keyID {
+                $0.recoveryWordsSavedAt = Date()
+            }
+            $0.backupEncryption = header
+        }
     }
 
     public func currentKey() throws -> BackupKey {
