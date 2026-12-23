@@ -845,12 +845,19 @@ struct UpdateSettings: View {
 
     var body: some View {
         Form {
-            PaneHeader(pane: .updates, title: "FitVault \(Updater.version)", text: lastCheck) {
+            PaneHeader(pane: .updates, title: "FitVault \(Updater.version)", text: status) {
                 if Updater.isConfigured {
-                    Button("Check now") {
-                        updater.checkForUpdates()
+                    if updater.updateAvailable {
+                        Button("Update…") {
+                            updater.checkForUpdates()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button("Check now") {
+                            updater.checkForUpdates()
+                        }
+                        .disabled(!updater.canCheck)
                     }
-                    .disabled(!updater.canCheck)
                 }
             }
             if Updater.isConfigured {
@@ -862,13 +869,31 @@ struct UpdateSettings: View {
                 } footer: {
                     SettingsNote("Updates come from the FitVault releases on GitHub and are signed, so only official builds install.")
                 }
+                Section {
+                    Toggle("Get beta updates", isOn: Binding(
+                        get: { updater.betaUpdates },
+                        set: { updater.setBetaUpdates($0) }
+                    ))
+                } footer: {
+                    SettingsNote(betaNote)
+                }
             }
         }
     }
 
-    var lastCheck: String {
+    var betaNote: String {
+        if Updater.isBeta, !updater.betaUpdates {
+            return "You're using a beta. FitVault goes back to regular versions when the next one is out."
+        }
+        return "Try every change as soon as it's built, before it's in a regular version. FitVault looks for betas every hour. Betas can have bugs."
+    }
+
+    var status: String {
         guard Updater.isConfigured else {
             return "This is a development build, so automatic updates are off."
+        }
+        if let version = updater.availableVersion {
+            return "FitVault \(version) is available."
         }
         guard let last = updater.lastCheck else {
             return "Not checked for updates yet."

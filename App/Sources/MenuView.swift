@@ -120,14 +120,14 @@ struct MenuView: View {
                 }
             }
             Spacer(minLength: 8)
-            if updater.updateAvailable {
+            if let version = updater.availableVersion {
                 Button("Update") {
                     checkForUpdates()
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
-                .help("A new version of FitVault is available")
+                .help("FitVault \(version) is available")
             }
             syncButton
             moreMenu

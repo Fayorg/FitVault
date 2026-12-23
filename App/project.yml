@@ -46,6 +46,7 @@ targets:
         NSHumanReadableCopyright: Copyright © 2026 Elie Baier. GPL-3.0.
         NSBluetoothAlwaysUsageDescription: FitVault connects to your watch's heart rate broadcast to show your live heart rate in the menu bar.
         SUFeedURL: https://github.com/Fayorg/FitVault/releases/latest/download/appcast.xml
+        FitVaultBetaFeedURL: https://github.com/Fayorg/FitVault/releases/download/beta/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400
