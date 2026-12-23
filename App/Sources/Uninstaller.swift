@@ -80,13 +80,18 @@ enum Uninstaller {
         return steps
     }
 
-    static func separateBackups(model: AppModel) -> URL? {
-        let paths = model.vault.paths
-        let backups = BackupManager.folder(for: model.settings, paths: paths).standardizedFileURL
-        guard !backups.path.hasPrefix(paths.root.standardizedFileURL.path + "/"), FileManager.default.fileExists(atPath: backups.path) else {
-            return nil
+    static func separateBackups(model: AppModel) -> [BackupPlace] {
+        let root = model.vault.paths.root.standardizedFileURL.path + "/"
+        return model.settings.backupPlaces.filter { place in
+            guard place.kind.leavesThisMac else {
+                return false
+            }
+            return place.kind != .folder || !(place.path.map { URL(fileURLWithPath: $0).standardizedFileURL.path + "/" } ?? root).hasPrefix(root)
         }
-        return backups
+    }
+
+    static func needsRecoveryWords(model: AppModel) -> Bool {
+        model.settings.backupEncryption != nil && separateBackups(model: model).contains(where: \.encrypted)
     }
 
     static func removeData(model: AppModel) -> [String] {
@@ -101,15 +106,16 @@ enum Uninstaller {
                 steps.append("Delete \(AppLocation.display(paths.root)).")
             }
         }
-        for account in [Keychain.apiKeyAccount, KeychainConnectWebSessionStore.account] {
+        let backupAccounts = (try? Keychain.accounts(prefix: BackupKeyring.prefix)) ?? []
+        for account in [Keychain.apiKeyAccount, KeychainConnectWebSessionStore.account] + backupAccounts {
             do {
                 try Keychain.delete(account: account)
             } catch {
                 steps.append("Delete the \"\(Keychain.service)\" item \(account) in Keychain Access.")
             }
         }
-        if let backups {
-            steps.append("Your backups in \(AppLocation.display(backups)) were kept. Delete them if you don't need them.")
+        if !backups.isEmpty {
+            steps.append("Your backups in \(BackupText.list(backups.map(\.name))) were kept. Delete them if you don't need them.")
         }
         if let identifier = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: identifier)

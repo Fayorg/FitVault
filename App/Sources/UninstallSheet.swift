@@ -5,6 +5,8 @@ struct UninstallSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var removesData = false
+    @State private var words: [String]?
+    @State private var wordsMessage: String?
 
     let confirm: (Bool) -> Void
 
@@ -38,6 +40,9 @@ struct UninstallSheet: View {
                     removesData = true
                 }
             }
+            if removesData, Uninstaller.needsRecoveryWords(model: model) {
+                recoveryWords
+            }
             VStack(alignment: .leading, spacing: 2) {
                 SettingsNote("Your data is in \(AppLocation.display(model.vault.paths.root)).")
                 SettingsNote("Nothing changes in your Garmin account either way.")
@@ -68,10 +73,37 @@ struct UninstallSheet: View {
     }
 
     var removalDetail: String {
-        guard let backups = Uninstaller.separateBackups(model: model) else {
-            return "Your Garmin history, plans, logs and backups move to the Trash. Your saved Garmin key and sign-in are deleted."
+        let backups = Uninstaller.separateBackups(model: model)
+        let removed = "Your Garmin history, plans, logs and the backups on this Mac move to the Trash. Your saved Garmin key, sign-in and backup passwords are deleted."
+        return backups.isEmpty ? removed : "\(removed) Backups in \(BackupText.list(backups.map(\.name))) stay."
+    }
+
+    @ViewBuilder
+    var recoveryWords: some View {
+        if let words {
+            RecoveryWordsView(words: words)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    SettingsNote("Your other backups are encrypted, and the key on this Mac is deleted. Without your passphrase or recovery words, nobody can open them again.", style: Color.statusWarning)
+                    Button("Show words…") {
+                        Task { await showWords() }
+                    }
+                }
+                if let wordsMessage {
+                    SettingsNote(wordsMessage, style: Color.statusWarning)
+                }
+            }
         }
-        return "Your Garmin history, plans and logs move to the Trash. Your saved Garmin key and sign-in are deleted. Backups in \(AppLocation.display(backups)) stay."
+    }
+
+    func showWords() async {
+        do {
+            words = try await RecoveryWordsAccess.words(vault: model.vault) ?? words
+            wordsMessage = nil
+        } catch {
+            wordsMessage = error.localizedDescription
+        }
     }
 }
 

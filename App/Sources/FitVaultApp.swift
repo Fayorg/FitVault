@@ -1,8 +1,19 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+@Observable
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var openedFile: URL?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        openedFile = urls.first { $0.isFileURL }
+    }
+}
+
 @main
 struct FitVaultApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
     @State private var updater = Updater()
 
@@ -14,6 +25,7 @@ struct FitVaultApp: App {
         } label: {
             MenuBarLabel()
                 .environment(model)
+                .environment(delegate)
         }
         .menuBarExtraStyle(.window)
 
@@ -23,9 +35,17 @@ struct FitVaultApp: App {
         }
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
+        .handlesExternalEvents(matching: [])
 
         Window("Export", id: "export") {
             ExportView()
+                .environment(model)
+        }
+        .windowResizability(.contentSize)
+        .handlesExternalEvents(matching: [])
+
+        Window("Restore", id: "restore") {
+            RestoreView()
                 .environment(model)
         }
         .windowResizability(.contentSize)
@@ -40,10 +60,20 @@ struct FitVaultApp: App {
 
 struct MenuBarLabel: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         label
+            .onChange(of: delegate.openedFile, initial: true) {
+                guard let file = delegate.openedFile else {
+                    return
+                }
+                delegate.openedFile = nil
+                model.backupToRestore = file
+                openWindow(id: "restore")
+                NSApp.activate(ignoringOtherApps: true)
+            }
             .task {
                 if AppLocation.offerMoveAtLaunch() {
                     return

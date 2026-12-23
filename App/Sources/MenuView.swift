@@ -206,7 +206,7 @@ struct MenuView: View {
         if model.lastError != nil {
             return "Sync problem"
         }
-        if model.backupError != nil {
+        if !model.backupNotices.isEmpty {
             return "Backup problem"
         }
         guard let last = model.lastSyncAt else {
@@ -219,7 +219,7 @@ struct MenuView: View {
         if model.syncing {
             return .blue
         }
-        if model.lastError != nil || model.backupError != nil {
+        if model.lastError != nil || !model.backupNotices.isEmpty {
             return .orange
         }
         return model.lastSyncAt == nil ? .gray : .green
@@ -286,8 +286,8 @@ struct MenuView: View {
                 EmptyView()
             }
         }
-        if let error = model.backupError {
-            MenuNotice(title: "Backup problem", text: error, symbol: "exclamationmark.triangle.fill", tint: .statusWarning) {
+        ForEach(model.backupNotices) { notice in
+            MenuNotice(title: notice.title, text: notice.message, symbol: "externaldrive.badge.exclamationmark", tint: .statusWarning) {
                 Button("Backups") {
                     showSettings(.backups)
                 }
@@ -317,7 +317,7 @@ struct MenuView: View {
                     detail("Next sync", relative(next))
                 }
                 Divider()
-                detail("Last backup", model.backingUp ? "Backing up…" : (model.lastBackupAt.map(relative) ?? "Never"))
+                detail("Last backup", model.backupActivity != nil ? "Backing up…" : (model.lastBackupAt.map(relative) ?? "Never"))
                 if let pace = model.connectWebPace(now: now), let restore = pace.restore, restore.remaining > 0, let finish = pace.restoreFinish {
                     Divider()
                     detail("Archived days", "\(restore.remaining) to go, done around \(finish.formatted(.dateTime.day().month(.abbreviated)))")

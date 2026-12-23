@@ -36,8 +36,8 @@ func unzip(_ url: URL) throws -> URL {
     return folder
 }
 
-@Suite("Export and backup")
-struct ExportBackupTests {
+@Suite("Export")
+struct ExportTests {
     func exporter(_ vault: TestVault) -> Exporter {
         let clock = vault.clock
         return Exporter(database: vault.database, paths: vault.paths, timeZone: TimeZone(identifier: "UTC")!, clock: { clock.current })
@@ -146,61 +146,5 @@ struct ExportBackupTests {
         #expect(text.contains("## Last 14 days"))
         #expect(text.contains("| 2026-12-14 |"))
         #expect(text.count < 20_000)
-    }
-
-    @Test("Retention keeps 14 daily and 8 weekly snapshots")
-    func retention() {
-        var calendar = Calendar(identifier: .iso8601)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        let start = TestVault.noon("2026-12-14")
-        var dates: [Date] = []
-        for day in 0..<120 {
-            dates.append(start.addingTimeInterval(Double(-day) * 86400))
-            dates.append(start.addingTimeInterval(Double(-day) * 86400 - 3600))
-        }
-        let keep = BackupManager.retained(dates, daily: 14, weekly: 8, calendar: calendar)
-        let kept = keep.map { dates[$0] }.sorted(by: >)
-        #expect(kept.first == start)
-        #expect(kept.count == 14 + 5)
-        #expect(kept.last! > start.addingTimeInterval(-8 * 7 * 86400))
-        #expect(BackupManager.retained([], daily: 14, weekly: 8, calendar: calendar).isEmpty)
-    }
-
-    @Test("Backups are verified snapshots, copy FIT files incrementally and prune old ones")
-    func backup() async throws {
-        let vault = try TestVault()
-        try await seedVault(vault)
-        var settings = Settings()
-        settings.backupDailyRetention = 2
-        settings.backupWeeklyRetention = 0
-        let clock = vault.clock
-        let manager = BackupManager(database: vault.database, paths: vault.paths, settings: settings, timeZone: TimeZone(identifier: "UTC")!, clock: { clock.current })
-
-        let first = try await manager.backup()
-        #expect(first.copiedActivityFiles == 1)
-        #expect(first.snapshot.url.lastPathComponent == "fitvault-20261214-120000.sqlite")
-        let queue = try DatabaseQueue(path: first.snapshot.url.path)
-        #expect(try await queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM weight") } == 20)
-        try queue.close()
-
-        vault.setToday("2026-12-15")
-        let second = try await manager.backup()
-        #expect(second.copiedActivityFiles == 0)
-        vault.setToday("2026-12-16")
-        let third = try await manager.backup()
-        #expect(third.removed.map(\.lastPathComponent) == ["fitvault-20261214-120000.sqlite"])
-        #expect(manager.snapshots().count == 2)
-        #expect(manager.latest?.createdAt == TestVault.noon("2026-12-16"))
-    }
-
-    @Test("A missing external backup folder is reported")
-    func missingFolder() async throws {
-        let vault = try TestVault()
-        var settings = Settings()
-        settings.backupFolder = "/Volumes/fitvault-test-missing-disk/Backups"
-        let manager = BackupManager(database: vault.database, paths: vault.paths, settings: settings)
-        await #expect(throws: BackupError.self) {
-            _ = try await manager.backup()
-        }
     }
 }

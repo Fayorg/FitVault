@@ -23,7 +23,7 @@ The download link always gets the newest release whose disk image is ready, so i
 
 ### Uninstall
 
-Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. It asks first what to do with your data: keep it on this Mac (the default), or also move the data folder to the Trash and delete the saved Garmin key and Connect web sign-in from the Keychain. Backups in a folder you chose yourself are always kept. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
+Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. It asks first what to do with your data: keep it on this Mac (the default), or also move the data folder to the Trash and delete the saved Garmin key, Connect web sign-in, backup passwords and backup key from the Keychain. Backups outside FitVault's data folder are always kept, and if some are encrypted it reminds you that you need your passphrase or recovery words to open them. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
 
 By hand:
 
@@ -45,7 +45,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - syncs in the background (every 3 hours by default, after waking from sleep, and when the network comes back);
 - shows your 7-day weight trend, last night's sleep (with a timeline of its stages when Connect web is on), HRV status, resting heart rate and what you logged eating today;
 - shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth, and more live metrics from a paired Garmin watch (see below);
-- makes a verified backup once a day;
+- backs up to this Mac and any other place you add (NAS, cloud storage, another disk), encrypted if you want, and restores from any of them;
 - exports any date range from the Export window;
 - connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (AI apps in the menu opens it), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
@@ -95,7 +95,11 @@ swift build -c release
 | `fitvault export --format csv\|json\|raw\|sqlite\|fit\|summary [--from] [--to] [--out]` | Export the vault (see below). |
 | `fitvault fit <id> [--section laps] [--max-points 300] [--from 600] [--to 1200] [--field heart_rate] [--gps]` | Decode an activity's original FIT file and print what `activity_fit` returns. `--messages` prints every decoded message instead. |
 | `fitvault fit --check-all` | Decode every stored activity file and print counts only: files that failed, checksum mismatches and messages by type. |
-| `fitvault backup` | Make a verified snapshot now. `backup list` shows them, `backup folder <path>` moves them (e.g. iCloud Drive or an external disk). |
+| `fitvault backup` | Back up to every place now, or to one with `--to <place>`. |
+| `fitvault backup places\|add\|test\|remove\|list` | Manage the places and see their backups. Passwords are asked for or read from stdin, never passed as an option. |
+| `fitvault backup encryption on\|status\|change-passphrase\|recovery-words` | Set up encryption and show the recovery words. |
+| `fitvault backup save-copy <file>` | Save one file with everything in it, activity files included. |
+| `fitvault restore [<file>]` | Restore a backup file, or the newest backup of a place with `--from <place>`. `--undo` goes back. |
 | `fitvault key status\|test\|set\|remove` | Find, test, or store the API key in the Keychain. The key is never printed. |
 | `fitvault connect login\|status\|test\|restore\|logout` | Optional Garmin Connect web sign-in (unofficial, see below). |
 | `fitvault ai [list\|add\|remove\|show] [<app>]` | Connect FitVault to AI apps (see below). |
@@ -169,7 +173,60 @@ Prompts: `weekly_checkin` reviews the last full week against your goals and prop
 
 ## Backups
 
-`fitvault backup` writes `fitvault-YYYYMMDD-HHMMSS.sqlite` with `VACUUM INTO`, checks it with `PRAGMA quick_check`, copies new activity files and `settings.json` next to it, and keeps the newest backup of each of the last 14 days plus one per week for 8 weeks. To restore, quit FitVault and copy a backup over `fitvault.sqlite`.
+FitVault always keeps backups on this Mac. Add more places in Settings > Backups or with `fitvault backup add`:
+
+| Place | Notes |
+| --- | --- |
+| Folder or disk | An external disk, or the folder of a sync app such as Google Drive, OneDrive or Dropbox |
+| iCloud Drive | A FitVault folder in your iCloud Drive |
+| NAS (SMB) | `smb://nas.local/backups`. FitVault connects on its own, nothing appears in Finder |
+| SFTP | Password or SSH key. The server's key is remembered, and a different one is refused |
+| S3 | Amazon S3, Google Cloud Storage, Backblaze B2, Cloudflare R2, Wasabi, or any compatible server |
+| WebDAV | Nextcloud, ownCloud and others |
+
+- **When**: every day, every week or only by hand, set per place. A place that can't be reached is tried again when the Mac wakes, the network changes or a disk is connected. Cloud places wait while the Mac is on a network with a data limit.
+- **NAS at home and over a VPN**: by default FitVault backs up whenever it can reach the place, whichever network you're on. If the NAS has another address over your VPN, enter it as the second address. You can also limit a place to networks you choose.
+- **Checks**: every copy is checked after it's written, and once a month a backup is downloaded and opened again.
+- **How many**: the newest backup of each of the last 14 days, plus one per week for 8 weeks. Each place can have its own numbers. Activity files are stored once and shared by all backups in a place.
+- **Smaller vault**: if the vault suddenly has much less data than the last backup, FitVault stops removing old backups and asks you to check.
+
+On Backblaze B2, set the bucket's lifecycle to "Keep only the last version", or removed backups keep taking up space. Versioning with Object Lock on an S3 bucket keeps backups safe even from someone who gets hold of the key, but the bucket then needs a lifecycle rule to remove old versions.
+
+### Encryption
+
+Turn it on in Settings > Backups or with `fitvault backup encryption on`. You choose a passphrase and get 12 recovery words, and either one opens every backup. Encryption happens on your Mac, so the place never sees readable data. It can be turned off per place. Nobody can open the backups without the passphrase or the words, so keep the words somewhere other than this Mac.
+
+The vault on your Mac itself isn't encrypted by FitVault. FileVault does that.
+
+### Restoring
+
+Open Settings > Backups > **Restore…**, double-click a `.fitvault` file, or choose **Restore from a backup…** on the welcome screen of a new Mac. FitVault shows what's in the backup before anything changes. Meals, notes, plans and sets you logged after the backup are kept unless you say otherwise. The current data is saved first, so **Undo restore…** brings it back. Backups made by FitVault 0.4 and older (`.sqlite` files) can be restored too.
+
+Passwords and keys are never part of a backup, so a new Mac asks for the Garmin key again.
+
+### Opening a backup without FitVault
+
+A readable `.fitvault` file is a zip with `fitvault.sqlite`, `settings.json` and `manifest.json`. Rename it to `.zip` to open it. Activity files are in the `files` folder next to the backups, or inside the file if you used **Save a copy…**.
+
+An encrypted one is the same zip inside an [Apple Encrypted Archive](https://developer.apple.com/documentation/applearchive) (HKDF-SHA256, AES-256-CTR, HMAC-SHA256), which macOS can open:
+
+```sh
+aea decrypt -i backup.fitvault -o backup.zip -key-value hex:<key>
+```
+
+`fitvault backup encryption recovery-words --to-key` turns your 12 words into `<key>`. Without FitVault, this does the same with [english.txt](https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt) in the same folder:
+
+```python
+import getpass, hashlib, hmac
+listed = open("english.txt").read().split()
+words = getpass.getpass("12 recovery words: ").split()
+bits = "".join(f"{listed.index(word):011b}" for word in words)
+secret = int(bits[:128], 2).to_bytes(16, "big")
+step = hmac.new(bytes(32), secret, hashlib.sha256).digest()
+print(hmac.new(step, b"fitvault backup key v1\x01", hashlib.sha256).hexdigest())
+```
+
+The words follow [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.mediawiki), like crypto wallets, and hold the 128-bit key itself. The word list is from the BIP39 authors (MIT license). In each encrypted file, the archive's authentication data holds a JSON header with the same key locked by your passphrase (PBKDF2-HMAC-SHA256 with 2,000,000 rounds, then AES key wrap).
 
 ## Where data lives
 
@@ -177,7 +234,8 @@ Everything is stored in `~/Library/Application Support/FitVault` (override with 
 
 - `fitvault.sqlite`: the vault (SQLite, WAL mode)
 - `activities/<id>.zip`: original FIT files, decoded on demand by `activity_fit` and `fitvault fit`
-- `settings.json`, `token.json` (access token cache, mode 0600), `sync.lock`
+- `backups`: the backups on this Mac
+- `settings.json`, `token.json` (access token cache, mode 0600), `backup-state.json` (when each place was last backed up), `sync.lock`, `backup.lock`
 
 The database has three layers:
 

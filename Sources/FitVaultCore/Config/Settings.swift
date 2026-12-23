@@ -44,7 +44,10 @@ public struct Settings: Codable, Sendable, Hashable {
     public var datasetOverrides: [String: Bool]
     public var requestInterval: Double
     public var downloadActivityFiles: Bool
-    public var backupFolder: String?
+    public var backupPlaces: [BackupPlace]
+    public var backupEncryption: BackupKeyHeader?
+    public var recoveryWordsSavedAt: Date?
+    public var vaultID: String?
     public var backupDailyRetention: Int
     public var backupWeeklyRetention: Int
     public var apiKeyExpiry: CalendarDate?
@@ -65,7 +68,10 @@ public struct Settings: Codable, Sendable, Hashable {
         datasetOverrides: [String: Bool] = [:],
         requestInterval: Double = 1,
         downloadActivityFiles: Bool = true,
-        backupFolder: String? = nil,
+        backupPlaces: [BackupPlace] = [.thisMac],
+        backupEncryption: BackupKeyHeader? = nil,
+        recoveryWordsSavedAt: Date? = nil,
+        vaultID: String? = nil,
         backupDailyRetention: Int = 14,
         backupWeeklyRetention: Int = 8,
         apiKeyExpiry: CalendarDate? = nil,
@@ -85,7 +91,10 @@ public struct Settings: Codable, Sendable, Hashable {
         self.datasetOverrides = datasetOverrides
         self.requestInterval = requestInterval
         self.downloadActivityFiles = downloadActivityFiles
-        self.backupFolder = backupFolder
+        self.backupPlaces = backupPlaces
+        self.backupEncryption = backupEncryption
+        self.recoveryWordsSavedAt = recoveryWordsSavedAt
+        self.vaultID = vaultID
         self.backupDailyRetention = backupDailyRetention
         self.backupWeeklyRetention = backupWeeklyRetention
         self.apiKeyExpiry = apiKeyExpiry
@@ -109,7 +118,13 @@ public struct Settings: Codable, Sendable, Hashable {
         datasetOverrides = try container.decodeIfPresent([String: Bool].self, forKey: .datasetOverrides) ?? [:]
         requestInterval = try container.decodeIfPresent(Double.self, forKey: .requestInterval) ?? defaults.requestInterval
         downloadActivityFiles = try container.decodeIfPresent(Bool.self, forKey: .downloadActivityFiles) ?? defaults.downloadActivityFiles
-        backupFolder = try container.decodeIfPresent(String.self, forKey: .backupFolder)
+        backupPlaces = Self.places(
+            (try? container.decodeIfPresent([Tolerant<BackupPlace>].self, forKey: .backupPlaces))??.compactMap(\.value) ?? [],
+            oldFolder: try? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(String.self, forKey: .backupFolder)
+        )
+        backupEncryption = try? container.decodeIfPresent(BackupKeyHeader.self, forKey: .backupEncryption)
+        recoveryWordsSavedAt = try? container.decodeIfPresent(Date.self, forKey: .recoveryWordsSavedAt)
+        vaultID = try container.decodeIfPresent(String.self, forKey: .vaultID)
         backupDailyRetention = try container.decodeIfPresent(Int.self, forKey: .backupDailyRetention) ?? defaults.backupDailyRetention
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
@@ -122,6 +137,72 @@ public struct Settings: Codable, Sendable, Hashable {
         watchIdentifier = try container.decodeIfPresent(String.self, forKey: .watchIdentifier)
         watchName = try container.decodeIfPresent(String.self, forKey: .watchName)
         watchPairing = try container.decodeIfPresent(Bool.self, forKey: .watchPairing) ?? defaults.watchPairing
+    }
+
+    private enum OldKeys: String, CodingKey {
+        case backupFolder
+    }
+
+    private struct Tolerant<Value: Decodable>: Decodable {
+        let value: Value?
+
+        init(from decoder: any Decoder) throws {
+            value = try? Value(from: decoder)
+        }
+    }
+
+    static func places(_ places: [BackupPlace], oldFolder: String?) -> [BackupPlace] {
+        var result = places
+        if let oldFolder, !oldFolder.isEmpty, !result.contains(where: { $0.id == BackupPlace.folderID }) {
+            result.append(.folder(oldFolder))
+        }
+        if !result.contains(where: { $0.kind == .thisMac }) {
+            result.insert(.thisMac, at: 0)
+        }
+        return result
+    }
+
+    public func backupPlace(_ id: String) -> BackupPlace? {
+        backupPlaces.first { $0.id == id }
+    }
+
+    public mutating func setBackupPlace(_ place: BackupPlace) {
+        if let index = backupPlaces.firstIndex(where: { $0.id == place.id }) {
+            backupPlaces[index] = place
+        } else {
+            backupPlaces.append(place)
+        }
+    }
+
+    public mutating func removeBackupPlace(_ id: String) {
+        backupPlaces.removeAll { $0.id == id && $0.kind != .thisMac }
+    }
+
+    func withoutThisMac() -> Settings {
+        var copy = self
+        copy.backupPlaces = [.thisMac]
+        copy.backupEncryption = nil
+        copy.recoveryWordsSavedAt = nil
+        copy.vaultID = nil
+        copy.watchConnection = false
+        copy.watchIdentifier = nil
+        copy.watchName = nil
+        copy.watchPairing = false
+        return copy
+    }
+
+    func restoring(_ backup: Settings) -> Settings {
+        var copy = backup
+        copy.backupPlaces = backupPlaces
+        copy.backupEncryption = backupEncryption
+        copy.recoveryWordsSavedAt = recoveryWordsSavedAt
+        copy.vaultID = vaultID
+        copy.watchConnection = watchConnection
+        copy.watchIdentifier = watchIdentifier
+        copy.watchName = watchName
+        copy.watchPairing = watchPairing
+        copy.apiKeyExpiry = apiKeyExpiry
+        return copy
     }
 
     public var connectWebPace: TimeInterval {

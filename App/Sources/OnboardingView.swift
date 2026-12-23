@@ -6,6 +6,7 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
     @State private var key = ""
     @State private var checkingKey = false
     @State private var keyMessage: String?
@@ -81,6 +82,10 @@ struct OnboardingView: View {
             }
 
             HStack {
+                Button("Restore from a backup…") {
+                    openWindow(id: "restore")
+                }
+                .help("Bring back your data on a new Mac, instead of downloading it again")
                 Spacer()
                 Button("Start") {
                     Task { await finish() }
@@ -93,13 +98,20 @@ struct OnboardingView: View {
         .padding(24)
         .frame(width: 480)
         .onAppear {
-            if let current = model.settings.historyChoice {
-                choice = current
-            }
-            if let start = model.settings.historyStart {
-                customStart = start.startOfDay(in: .current)
-            }
+            showCurrentChoice()
             NSApp.activate(ignoringOtherApps: true)
+        }
+        .onChange(of: model.settings.historyStart) {
+            showCurrentChoice()
+        }
+    }
+
+    func showCurrentChoice() {
+        if let current = model.settings.historyChoice {
+            choice = current
+        }
+        if let start = model.settings.historyStart {
+            customStart = start.startOfDay(in: .current)
         }
     }
 

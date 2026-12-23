@@ -25,6 +25,8 @@ public struct Paths: Sendable, Hashable {
     public var settings: URL { root.appendingPathComponent("settings.json") }
     public var tokenCache: URL { root.appendingPathComponent("token.json") }
     public var syncLock: URL { root.appendingPathComponent("sync.lock") }
+    public var backupLock: URL { root.appendingPathComponent("backup.lock") }
+    public var backupState: URL { root.appendingPathComponent("backup-state.json") }
     public var apiKeyFile: URL { root.appendingPathComponent("api-key") }
 
     public func activityFile(id: Int) -> URL {

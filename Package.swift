@@ -21,15 +21,22 @@ let package = Package(
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1"),
     ],
     targets: [
+        .target(name: "BrowserCallback"),
+        .target(
+            name: "BackupStores",
+            dependencies: ["BrowserCallback"]
+        ),
         .target(
             name: "GarminConnectWeb",
             dependencies: [
+                "BrowserCallback",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
             ]
         ),
         .target(
             name: "FitVaultCore",
             dependencies: [
+                "BackupStores",
                 "GarminConnectWeb",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
@@ -64,6 +71,10 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "BackupStoresTests",
+            dependencies: ["BackupStores", "BrowserCallback"]
+        ),
+        .testTarget(
             name: "GarminConnectWebTests",
             dependencies: [
                 "GarminConnectWeb",
@@ -74,6 +85,7 @@ let package = Package(
             name: "FitVaultCoreTests",
             dependencies: [
                 "FitVaultCore",
+                "BackupStores",
                 "GarminConnectWeb",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
