@@ -39,3 +39,11 @@ jobs:
             -configuration Release \
             -destination "generic/platform=macOS" \
             -derivedDataPath "$RUNNER_TEMP/dd"
+
+  beta:
+    needs: [test, app]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'Fayorg/FitVault'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/beta.yml
+    secrets: inherit
