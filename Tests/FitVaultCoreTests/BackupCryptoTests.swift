@@ -61,7 +61,7 @@ struct BackupCryptoTests {
         }
     }
 
-    @Test("Keys derive the values documented in the README")
+    @Test("Keys derive the values documented in docs/backups.md")
     func derivation() throws {
         let key = try #require(BackupKey(secret: data("9e885d952ad362caeb4efe34a8e91bd2")))
         #expect(key.vaultKeyHex.count == 64)
