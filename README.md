@@ -23,7 +23,7 @@ The download link always gets the newest release whose disk image is ready, so i
 
 ### Uninstall
 
-Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. Tick the box in the confirmation to also move your data folder to the Trash and delete the saved Garmin key and Connect web sign-in from the Keychain. Backups in a folder you chose yourself are always kept. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
+Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. It asks first what to do with your data: keep it on this Mac (the default), or also move the data folder to the Trash and delete the saved Garmin key and Connect web sign-in from the Keychain. Backups in a folder you chose yourself are always kept. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
 
 By hand:
 
