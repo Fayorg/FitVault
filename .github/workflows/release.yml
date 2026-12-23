@@ -5,187 +5,85 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  release:
-    runs-on: macos-latest
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      previous: ${{ steps.previous.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
-
-      - name: Version
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          CODE_VERSION="$(sed -n 's/.*public static let version = "\(.*\)".*/\1/p' Sources/FitVaultCore/Vault.swift)"
-          if [ "$CODE_VERSION" != "$VERSION" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match Vault.version ($CODE_VERSION)" >&2
-            exit 1
-          fi
-          {
-            echo "VERSION=$VERSION"
-            echo "BUILD=$GITHUB_RUN_NUMBER"
-            echo "DERIVED_DATA=$RUNNER_TEMP/dd"
-            echo "ARCHIVE=$RUNNER_TEMP/FitVault.xcarchive"
-            echo "EXPORT=$RUNNER_TEMP/export"
-            echo "KEYCHAIN=$RUNNER_TEMP/signing.keychain-db"
-            echo "NOTARY_KEY=$RUNNER_TEMP/AuthKey.p8"
-            echo "ZIP=FitVault-$VERSION.zip"
-            echo "DMG=FitVault-$VERSION.dmg"
-          } >> "$GITHUB_ENV"
-
-      - name: Tools
-        run: |
-          brew install xcodegen
-          xcodebuild -version
-
-      - name: Signing certificate
-        env:
-          CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
-          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
-        run: |
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
-          echo "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 7200 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          rm -f "$RUNNER_TEMP/certificate.p12"
-          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "Developer ID Application"
-
-      - name: Archive
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          cd App && xcodegen generate && cd ..
-          xcodebuild archive \
-            -project App/FitVault.xcodeproj \
-            -scheme FitVault \
-            -configuration Release \
-            -destination "generic/platform=macOS" \
-            -archivePath "$ARCHIVE" \
-            -derivedDataPath "$DERIVED_DATA" \
-            MARKETING_VERSION="$VERSION" \
-            CURRENT_PROJECT_VERSION="$BUILD" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Developer ID Application" \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            OTHER_CODE_SIGN_FLAGS="--timestamp --keychain $KEYCHAIN"
-
-      - name: Export
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>developer-id</string>
-            <key>signingStyle</key>
-            <string>manual</string>
-            <key>signingCertificate</key>
-            <string>Developer ID Application</string>
-            <key>teamID</key>
-            <string>$TEAM_ID</string>
-          </dict>
-          </plist>
-          EOF
-          xcodebuild -exportArchive \
-            -archivePath "$ARCHIVE" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$EXPORT"
-          codesign --verify --deep --strict --verbose=2 "$EXPORT/FitVault.app"
-          for tool in fitvault-mcp fitvault-cli fitvault-watch; do
-            codesign -dv "$EXPORT/FitVault.app/Contents/MacOS/$tool" 2>&1 | grep -q "flags=.*runtime"
-          done
-
-      - name: Notary key
-        env:
-          API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
-        run: |
-          echo "$API_KEY_P8" | base64 --decode > "$NOTARY_KEY"
-          chmod 600 "$NOTARY_KEY"
-
-      - name: Notarize app
-        env:
-          API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
-        run: |
-          bash .github/scripts/notarize.sh "$EXPORT/FitVault.app"
-          spctl --assess --type execute --verbose=2 "$EXPORT/FitVault.app"
-
-      - name: Disk image
-        env:
-          API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
-          API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
-        run: |
-          STAGE="$RUNNER_TEMP/dmg"
-          mkdir -p "$STAGE"
-          ditto "$EXPORT/FitVault.app" "$STAGE/FitVault.app"
-          ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname FitVault -srcfolder "$STAGE" -format ULFO -ov "$DMG"
-          codesign --sign "Developer ID Application" --timestamp --keychain "$KEYCHAIN" "$DMG"
-          bash .github/scripts/notarize.sh "$DMG"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
-          shasum -a 256 "$DMG" > "$DMG.sha256"
-
-      - name: Package and appcast
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent "$EXPORT/FitVault.app" "$ZIP"
-          SPARKLE_BIN="$DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
-          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
-          SIGNATURE="$("$SPARKLE_BIN/sign_update" --ed-key-file "$RUNNER_TEMP/sparkle.key" "$ZIP")"
-          rm -f "$RUNNER_TEMP/sparkle.key"
-          PUB_DATE="$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")"
-          REPO_URL="https://github.com/$GITHUB_REPOSITORY"
-          cat > appcast.xml <<EOF
-          <?xml version="1.0" encoding="utf-8"?>
-          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-            <channel>
-              <title>FitVault</title>
-              <link>$REPO_URL</link>
-              <item>
-                <title>FitVault $VERSION</title>
-                <pubDate>$PUB_DATE</pubDate>
-                <sparkle:version>$BUILD</sparkle:version>
-                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
-                <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-                <sparkle:fullReleaseNotesLink>$REPO_URL/releases/tag/v$VERSION</sparkle:fullReleaseNotesLink>
-                <enclosure url="$REPO_URL/releases/download/v$VERSION/$ZIP" type="application/octet-stream" $SIGNATURE />
-              </item>
-            </channel>
-          </rss>
-          EOF
-          xmllint --noout appcast.xml
-          shasum -a 256 "$ZIP" > "$ZIP.sha256"
-
-      - name: Publish
+        with:
+          fetch-depth: 0
+      - id: version
+        run: bash .github/scripts/build-version.sh stable "$GITHUB_REF_NAME" | tee -a "$GITHUB_OUTPUT"
+      - id: previous
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.version.outputs.build }}
         run: |
+          PREVIOUS="$(gh release list --exclude-drafts --exclude-pre-releases --limit 2 --json tagName \
+            --jq "map(select(.tagName != \"$GITHUB_REF_NAME\")) | .[0].tagName")"
+          LIVE="$(bash .github/scripts/live-build.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/$PREVIOUS/appcast.xml")"
+          LIVE_BUILD="${LIVE%% *}"
+          if [ "${BUILD%%.*}" -le "${LIVE_BUILD%%.*}" ]; then
+            echo "Build $BUILD is not newer than $PREVIOUS (build $LIVE_BUILD), so FitVault would not install it" >&2
+            exit 1
+          fi
+          echo "tag=$PREVIOUS" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build-app.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      build: ${{ needs.version.outputs.build }}
+      disk-image: true
+    secrets: inherit
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: FitVault
+      - name: Publish
+        run: |
+          DMG="FitVault-$VERSION.dmg"
+          ZIP="FitVault-$VERSION.zip"
+          REPO_URL="https://github.com/$GITHUB_REPOSITORY"
+          bash .github/scripts/appcast.sh "$VERSION" "$BUILD" "$REPO_URL/releases/download/$GITHUB_REF_NAME/$ZIP" \
+            "$ZIP.signature" "$REPO_URL/releases/tag/$GITHUB_REF_NAME" > appcast.xml
+          python3 -c 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' appcast.xml
           ASSETS=("$DMG" "$DMG.sha256" "$ZIP" "$ZIP.sha256" appcast.xml)
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" --clobber
           else
-            NOTES="**Install:** download [$DMG](https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$DMG), open it and drag FitVault to Applications. Needs macOS 14 or later. Already installed? FitVault updates itself."
+            NOTES="**Install:** download [$DMG]($REPO_URL/releases/download/$GITHUB_REF_NAME/$DMG), open it and drag FitVault to Applications. Needs macOS 14 or later. Already installed? FitVault updates itself."
             gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
               --title "FitVault $VERSION" \
               --notes "$NOTES" \
               --generate-notes \
+              --notes-start-tag "$PREVIOUS" \
               --verify-tag
           fi
-
-      - name: Clean up
-        if: always()
-        run: |
-          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
-          rm -f "$NOTARY_KEY" "$RUNNER_TEMP/sparkle.key"

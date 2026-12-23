@@ -19,6 +19,8 @@ jobs:
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test
         run: swift test
+      - name: Test build numbers
+        run: bash .github/scripts/test-build-version.sh
 
   app:
     runs-on: macos-latest
