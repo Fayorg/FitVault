@@ -17,6 +17,7 @@ public final class AppDatabase: Sendable {
         configuration.busyMode = .timeout(5)
         configuration.foreignKeysEnabled = true
         let pool = try DatabasePool(path: url.path, configuration: configuration)
+        try UpgradeCopy.saveIfNeeded(pool, at: url)
         return try AppDatabase(pool)
     }
 

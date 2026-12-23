@@ -19,6 +19,8 @@ If you open FitVault straight from the disk image or from Downloads, it offers t
 
 FitVault checks for updates once a day and offers to install them. Settings > Updates shows the version and has a Check now button.
 
+To try changes before they're released, turn on **Get beta updates** in Settings > Updates. FitVault then looks for a new build every hour and shows an Update button in the menu when there is one. The button always installs the newest beta. Betas can have bugs. When you turn it off, you stay on the beta you have until the next regular version is out.
+
 The download link always gets the newest release whose disk image is ready, so it keeps working while a new release is being built. Every version is also on the [releases page](https://github.com/Fayorg/FitVault/releases).
 
 ### Uninstall
@@ -233,6 +235,7 @@ The words follow [BIP39](https://github.com/bitcoin/bips/blob/master/bip-0039.me
 Everything is stored in `~/Library/Application Support/FitVault` (override with `--home` or `FITVAULT_HOME`):
 
 - `fitvault.sqlite`: the vault (SQLite, WAL mode)
+- `before-upgrade/`: a copy of the vault from before each of the last 3 database upgrades. If FitVault can't save this copy, it doesn't upgrade the vault. To go back, quit FitVault and copy one over `fitvault.sqlite`.
 - `activities/<id>.zip`: original FIT files, decoded on demand by `activity_fit` and `fitvault fit`
 - `backups`: the backups on this Mac
 - `settings.json`, `token.json` (access token cache, mode 0600), `backup-state.json` (when each place was last backed up), `sync.lock`, `backup.lock`
@@ -296,9 +299,22 @@ DEVELOPMENT_TEAM = YOURTEAMID
 
 ## Releases and updates
 
-The app checks this repository's GitHub releases once a day with [Sparkle](https://sparkle-project.org) and verifies each update's EdDSA signature before installing it. Development builds do not check for updates.
+The app checks this repository's GitHub releases once a day (every hour for betas) with [Sparkle](https://sparkle-project.org) and verifies each update's EdDSA signature before installing it. Development builds do not check for updates.
 
-Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Developer ID certificate, notarizes and staples the app, packs it into a disk image that is signed, notarized and stapled too, signs the update for Sparkle and publishes `FitVault-X.Y.Z.dmg`, `FitVault-X.Y.Z.zip`, their SHA-256 checksums and `appcast.xml` to a GitHub release. People install from the disk image; Sparkle updates from the zip. The tag must match `Vault.version`. If the workflow creates the release, it is published only once every file is uploaded. The workflow needs these repository secrets:
+Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Developer ID certificate, checks that the app starts and stays open, notarizes and staples it, packs it into a disk image that is signed, notarized and stapled too, signs the update for Sparkle and publishes `FitVault-X.Y.Z.dmg`, `FitVault-X.Y.Z.zip`, their SHA-256 checksums and `appcast.xml` to a GitHub release. People install from the disk image; Sparkle updates from the zip. The tag must match `Vault.version`. If the workflow creates the release, it is published only once every file is uploaded. If you create the release on GitHub and generate its notes there, choose the last version as the previous tag, not `beta`.
+
+### Betas
+
+Every push to `master` that passes CI is also built, signed and notarized as a beta, without a disk image. All betas share one GitHub prerelease with the tag `beta`: its `appcast.xml` points to the newest build, and the 10 newest zips are kept. Pushes that don't change the app (`App/`, `Sources/`, `Package.swift` or `Package.resolved`) are skipped, and if several pushes wait for a build, only the newest is built.
+
+- **Versions**: a beta is named after the next version, such as `0.5.0-beta.120`. That is `Vault.version` if it isn't released yet, otherwise the next patch version.
+- **Build numbers**: Sparkle compares these, not the version. A beta's build number is the number of commits (`120`) and a release's is the same with `.1` (`120.1`), so a release is newer than the beta of the same commit and older than the next beta.
+- **A bad beta**: revert the change on `master`, and the revert goes out as the next beta. To stop a beta at once, delete `appcast.xml` from the `beta` prerelease.
+- **Database migrations are final once they're on `master`**, because people on betas have already run them. Fix a mistake with a new migration, never by editing the old one.
+
+### Secrets
+
+The workflows need these repository secrets:
 
 | Secret | Contents |
 | --- | --- |
@@ -309,6 +325,8 @@ Pushing a `vX.Y.Z` tag runs the release workflow: it builds, signs with a Develo
 | `NOTARY_API_KEY_ID` | Its key ID |
 | `NOTARY_API_ISSUER_ID` | Its issuer ID |
 | `SPARKLE_PRIVATE_KEY` | Sparkle EdDSA private key (`generate_keys -x`) |
+
+### Download page
 
 The download page lives in `site/` and is published to GitHub Pages (Settings > Pages, source GitHub Actions) by the Download page workflow whenever `site/` changes on `master`. It doesn't need publishing for each release: when someone opens it, it asks the GitHub API for the newest published release with a `FitVault-*.dmg`, falls back to the newest zip, and if GitHub can't be reached it links to the releases page instead.
 

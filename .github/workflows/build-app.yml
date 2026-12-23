@@ -1,0 +1,169 @@
+name: Build app
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      build:
+        type: string
+        required: true
+      disk-image:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ inputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Version
+        run: |
+          sed -i '' "s/public static let version = \".*\"/public static let version = \"$VERSION\"/" Sources/FitVaultCore/Vault.swift
+          grep -q "public static let version = \"$VERSION\"" Sources/FitVaultCore/Vault.swift
+          {
+            echo "DERIVED_DATA=$RUNNER_TEMP/dd"
+            echo "ARCHIVE=$RUNNER_TEMP/FitVault.xcarchive"
+            echo "EXPORT=$RUNNER_TEMP/export"
+            echo "KEYCHAIN=$RUNNER_TEMP/signing.keychain-db"
+            echo "NOTARY_KEY=$RUNNER_TEMP/AuthKey.p8"
+            echo "ZIP=FitVault-$VERSION.zip"
+            echo "DMG=FitVault-$VERSION.dmg"
+          } >> "$GITHUB_ENV"
+
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+
+      - name: Signing certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.DEVELOPER_ID_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 7200 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "Developer ID Application"
+
+      - name: Archive
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cd App && xcodegen generate && cd ..
+          xcodebuild archive \
+            -project App/FitVault.xcodeproj \
+            -scheme FitVault \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -archivePath "$ARCHIVE" \
+            -derivedDataPath "$DERIVED_DATA" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            OTHER_CODE_SIGN_FLAGS="--timestamp --keychain $KEYCHAIN"
+
+      - name: Export
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>developer-id</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>signingCertificate</key>
+            <string>Developer ID Application</string>
+            <key>teamID</key>
+            <string>$TEAM_ID</string>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$EXPORT"
+          codesign --verify --deep --strict --verbose=2 "$EXPORT/FitVault.app"
+          for tool in fitvault-mcp fitvault-cli fitvault-watch; do
+            codesign -dv "$EXPORT/FitVault.app/Contents/MacOS/$tool" 2>&1 | grep -q "flags=.*runtime"
+          done
+
+      - name: Smoke test
+        run: bash .github/scripts/smoke-test.sh "$EXPORT/FitVault.app" "$VERSION" "$BUILD"
+
+      - name: Notary key
+        env:
+          API_KEY_P8: ${{ secrets.NOTARY_API_KEY_P8 }}
+        run: |
+          echo "$API_KEY_P8" | base64 --decode > "$NOTARY_KEY"
+          chmod 600 "$NOTARY_KEY"
+
+      - name: Notarize app
+        env:
+          API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: |
+          bash .github/scripts/notarize.sh "$EXPORT/FitVault.app"
+          spctl --assess --type execute --verbose=2 "$EXPORT/FitVault.app"
+
+      - name: Disk image
+        if: inputs.disk-image
+        env:
+          API_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.NOTARY_API_ISSUER_ID }}
+        run: |
+          STAGE="$RUNNER_TEMP/dmg"
+          mkdir -p "$STAGE"
+          ditto "$EXPORT/FitVault.app" "$STAGE/FitVault.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname FitVault -srcfolder "$STAGE" -format ULFO -ov "$DMG"
+          codesign --sign "Developer ID Application" --timestamp --keychain "$KEYCHAIN" "$DMG"
+          bash .github/scripts/notarize.sh "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+          shasum -a 256 "$DMG" > "$DMG.sha256"
+
+      - name: Package
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "$EXPORT/FitVault.app" "$ZIP"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
+          "$DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" \
+            --ed-key-file "$RUNNER_TEMP/sparkle.key" "$ZIP" > "$ZIP.signature"
+          rm -f "$RUNNER_TEMP/sparkle.key"
+          grep -q 'sparkle:edSignature="' "$ZIP.signature"
+          shasum -a 256 "$ZIP" > "$ZIP.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FitVault
+          path: FitVault-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Clean up
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          rm -f "$NOTARY_KEY" "$RUNNER_TEMP/sparkle.key"

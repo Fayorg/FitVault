@@ -1,0 +1,61 @@
+name: Beta
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      needed: ${{ steps.needed.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: version
+        run: bash .github/scripts/build-version.sh beta | tee -a "$GITHUB_OUTPUT"
+      - id: needed
+        env:
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          bash .github/scripts/beta-needed.sh "$BUILD" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/beta/appcast.xml" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.needed == 'true'
+    uses: ./.github/workflows/build-app.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      build: ${{ needs.version.outputs.build }}
+    secrets: inherit
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BUILD: ${{ needs.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: FitVault
+      - name: Publish
+        run: bash .github/scripts/publish-beta.sh "$VERSION" "$BUILD"

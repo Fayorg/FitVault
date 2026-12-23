@@ -65,6 +65,7 @@ targets:
             LSItemContentTypes:
               - ch.eliebaier.fitvault.backup
         SUFeedURL: https://github.com/Fayorg/FitVault/releases/latest/download/appcast.xml
+        FitVaultBetaFeedURL: https://github.com/Fayorg/FitVault/releases/download/beta/appcast.xml
         SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400
