@@ -47,7 +47,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth, and more live metrics from a paired Garmin watch (see below);
 - makes a verified backup once a day;
 - exports any date range from the Export window;
-- connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (also in the menu as Connect AI apps…), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
+- connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (AI apps in the menu opens it), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
 - reminds you before the API key expires and notifies you when syncing keeps failing;
 - optionally signs in to Garmin Connect web for 15-minute steps and sleep stage timelines (Settings > Connect web, unofficial, see below);
