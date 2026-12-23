@@ -249,7 +249,7 @@ struct MenuView: View {
                 model.openDataFolder()
             }
             menuButton("Connect AI apps…", systemImage: "sparkles") {
-                UserDefaults.standard.set(SettingsView.aiAppsTab, forKey: SettingsView.tabKey)
+                UserDefaults.standard.set(SettingsPane.aiApps.rawValue, forKey: SettingsView.paneKey)
                 openSettings()
                 NSApp.activate(ignoringOtherApps: true)
             }

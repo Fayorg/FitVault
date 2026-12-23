@@ -17,7 +17,7 @@ public enum ActivityFITError: Error, Sendable, Equatable, CustomStringConvertibl
         case .noOriginalFile:
             return "Garmin has no original file for this activity (manual entries have none)."
         case .downloadsOff:
-            return "Downloading original activity files is off in FitVault Settings > General."
+            return "Downloading original activity files is off in FitVault Settings > Data."
         case .notDownloaded:
             return "The original file hasn't been downloaded yet. It arrives with the next sync, or use Sync now in the FitVault menu."
         case .missingOnDisk:
