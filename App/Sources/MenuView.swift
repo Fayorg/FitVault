@@ -32,6 +32,7 @@ struct MenuView: View {
     @Environment(Updater.self) private var updater
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
     @State private var now = Date()
     @State private var showsDetails = false
     @State private var contentHeight: CGFloat = 0
@@ -121,7 +122,7 @@ struct MenuView: View {
             Spacer(minLength: 8)
             if updater.updateAvailable {
                 Button("Update") {
-                    updater.checkForUpdates()
+                    checkForUpdates()
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
@@ -179,7 +180,7 @@ struct MenuView: View {
         Menu {
             if updater.canCheck {
                 Button("Check for Updates…") {
-                    updater.checkForUpdates()
+                    checkForUpdates()
                 }
                 Divider()
             }
@@ -525,6 +526,7 @@ struct MenuView: View {
             }
             .disabled(model.database == nil)
             QuickAction(title: "Data folder", symbol: "folder") {
+                dismiss()
                 model.openDataFolder()
             }
             QuickAction(title: "AI apps", symbol: "sparkles") {
@@ -538,7 +540,13 @@ struct MenuView: View {
         .padding(.top, -4)
     }
 
+    func checkForUpdates() {
+        dismiss()
+        updater.checkForUpdates()
+    }
+
     func open(window: String) {
+        dismiss()
         openWindow(id: window)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -547,6 +555,7 @@ struct MenuView: View {
         if let pane {
             UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.paneKey)
         }
+        dismiss()
         openSettings()
         NSApp.activate(ignoringOtherApps: true)
     }
