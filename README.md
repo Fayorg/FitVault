@@ -23,7 +23,7 @@ The download link always gets the newest release whose disk image is ready, so i
 
 ### Uninstall
 
-Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. Tick the box in the confirmation to also move your data folder to the Trash and delete the saved Garmin key and Connect web sign-in from the Keychain. Backups in a folder you chose yourself are always kept. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
+Open Settings > General and click **Uninstall…**. FitVault stops opening at login, disconnects from every AI app that uses it (backing up their configs first), removes the `fitvault` command from `~/.local/bin`, moves itself to the Trash and quits. It asks first what to do with your data: keep it on this Mac (the default), or also move the data folder to the Trash and delete the saved Garmin key and Connect web sign-in from the Keychain. Backups in a folder you chose yourself are always kept. Anything FitVault can't remove on its own, such as Zed's settings, is listed before it quits.
 
 By hand:
 
@@ -47,7 +47,7 @@ FitVault lives in the menu bar and has no Dock icon. On first launch it asks for
 - shows your live heart rate in the menu bar while your watch broadcasts it over Bluetooth, and more live metrics from a paired Garmin watch (see below);
 - makes a verified backup once a day;
 - exports any date range from the Export window;
-- connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (also in the menu as Connect AI apps…), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
+- connects AI apps to the bundled `fitvault-mcp` in one click from Settings > AI apps (AI apps in the menu opens it), backing up any config file it changes, and lets you choose there whether AI apps may see GPS positions (off by default);
 - installs the bundled `fitvault` command-line tool to `~/.local/bin`;
 - reminds you before the API key expires and notifies you when syncing keeps failing;
 - optionally signs in to Garmin Connect web for 15-minute steps and sleep stage timelines (Settings > Connect web, unofficial, see below);

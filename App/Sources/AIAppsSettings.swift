@@ -31,8 +31,7 @@ struct AIAppsSettings: View {
     @State private var working: Set<String> = []
     @State private var notes: [String: Note] = [:]
     @State private var copied: String?
-    @State private var cliTarget = CommandLineTool.installedTarget()
-    @State private var cliMessage: String?
+    @State private var showsMissing = false
 
     var connector: Connector? {
         model.mcpExecutablePath.map { Connector(server: $0, environment: Self.environment) }
@@ -57,17 +56,23 @@ struct AIAppsSettings: View {
 
     var body: some View {
         Form {
+            PaneHeader(
+                pane: .aiApps,
+                title: "Ask AI about your data",
+                text: "FitVault runs on your Mac and nothing is exposed to the internet."
+            ) {
+                EmptyView()
+            }
             if let connector {
                 if outdated.count > 1 {
                     Section {
-                        HStack {
-                            Text("\(outdated.count) apps use another copy of FitVault.")
-                            Spacer()
+                        SettingsRow(title: "\(outdated.count) apps use another copy of FitVault") {
                             Button("Update all") {
                                 for row in outdated {
                                     perform(row.app, connect: true, with: connector)
                                 }
                             }
+                            .buttonStyle(.borderedProminent)
                         }
                     }
                 }
@@ -86,22 +91,29 @@ struct AIAppsSettings: View {
                 } header: {
                     Text("On this Mac")
                 } footer: {
-                    Text("FitVault runs on your Mac and nothing is exposed to the internet. When an AI app uses a FitVault tool, the result becomes part of your conversation and goes to that app's provider, like anything else you type. Chats that run in the cloud, such as regular ChatGPT chats, can't reach FitVault.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SettingsNote("When an AI app uses a FitVault tool, the result becomes part of your conversation and goes to that app's provider, like anything else you type. Chats that run in the cloud, such as regular ChatGPT chats, can't reach FitVault.")
                 }
+            } else {
+                Section {
+                    Text("This build doesn't include fitvault-mcp, so AI apps can't be connected from here. Use 'fitvault ai' in a terminal instead.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            AIPrivacySection()
+            if let connector {
                 if !missing.isEmpty {
                     Section {
-                        ForEach(missing) { row in
-                            missingRow(row, connector)
+                        DisclosureGroup(isExpanded: $showsMissing) {
+                            ForEach(missing) { row in
+                                missingRow(row, connector)
+                            }
+                        } label: {
+                            LabeledContent("Not found on this Mac", value: missing.count == 1 ? "1 app" : "\(missing.count) apps")
                         }
-                    } header: {
-                        Text("Not found on this Mac")
                     } footer: {
-                        Text("Installed somewhere FitVault can't see? Copy the config and add it in the app.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if showsMissing {
+                            SettingsNote("Installed somewhere FitVault can't see? Copy the config and add it in the app.")
+                        }
                     }
                 }
                 Section("Other apps") {
@@ -112,48 +124,8 @@ struct AIAppsSettings: View {
                     }
                     .padding(.vertical, 2)
                 }
-            } else {
-                Section {
-                    Text("This build doesn't include fitvault-mcp, so AI apps can't be connected from here. Use 'fitvault ai' in a terminal instead.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            AIPrivacySection()
-            Section {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("fitvault")
-                            .font(.body.monospaced())
-                        Text(cliTarget == model.cliExecutablePath ? "Installed in ~/.local/bin" : "Not installed")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 12)
-                    Button {
-                        guard let path = model.cliExecutablePath else { return }
-                        do {
-                            try CommandLineTool.install(pointingTo: path)
-                            cliTarget = CommandLineTool.installedTarget()
-                            cliMessage = nil
-                        } catch {
-                            cliMessage = error.localizedDescription
-                        }
-                    } label: {
-                        Text("Install").frame(minWidth: Self.buttonWidth - 24)
-                    }
-                    .disabled(model.cliExecutablePath == nil || cliTarget == model.cliExecutablePath)
-                }
-                .padding(.vertical, 2)
-            } header: {
-                Text("Command-line tool")
-            } footer: {
-                Text(cliMessage ?? "Lets you run 'fitvault ai' and the other commands in a terminal.")
-                    .font(.caption)
-                    .foregroundStyle(cliMessage == nil ? Color.secondary : Color.red)
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 560)
         .task {
             await reload()
         }

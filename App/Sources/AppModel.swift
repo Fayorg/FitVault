@@ -12,11 +12,14 @@ struct TodayCard: Equatable {
     var weightAverage: Double?
     var weightChange: Double?
     var weightDate: String?
+    var sleepDate: String?
     var sleepHours: Double?
     var sleepScore: Int?
     var sleepStages: [SleepSegment] = []
     var hrvStatus: String?
+    var hrvAverage: Int?
     var restingHeartRate: Int?
+    var restingHeartRateAverage: Int?
     var kcalIn: Double?
     var proteinGrams: Double?
 }
@@ -367,12 +370,20 @@ final class AppModel {
                     card.weightChange = row["delta_week_kg"]
                 }
                 if let row = try Row.fetchOne(db, sql: "SELECT date, duration_s, score FROM sleep ORDER BY date DESC LIMIT 1") {
+                    card.sleepDate = row["date"]
                     card.sleepHours = (row["duration_s"] as Double?).map { $0 / 3600 }
                     card.sleepScore = row["score"]
                     card.sleepStages = try SleepTimeline.segments(db, night: row["date"])
                 }
-                card.hrvStatus = try String.fetchOne(db, sql: "SELECT status FROM hrv ORDER BY date DESC LIMIT 1")
-                card.restingHeartRate = try Int.fetchOne(db, sql: "SELECT resting_hr FROM daily_summary WHERE resting_hr IS NOT NULL ORDER BY date DESC LIMIT 1")
+                if let row = try Row.fetchOne(db, sql: "SELECT status, last_night_avg_ms FROM hrv ORDER BY date DESC LIMIT 1") {
+                    card.hrvStatus = row["status"]
+                    card.hrvAverage = row["last_night_avg_ms"]
+                }
+                if let row = try Row.fetchOne(db, sql: "SELECT date, resting_hr FROM daily_summary WHERE resting_hr IS NOT NULL ORDER BY date DESC LIMIT 1") {
+                    card.restingHeartRate = row["resting_hr"]
+                    let average = try Double.fetchOne(db, sql: "SELECT AVG(resting_hr) FROM daily_summary WHERE date BETWEEN date(?, '-6 days') AND ?", arguments: [row["date"] as String, row["date"] as String])
+                    card.restingHeartRateAverage = average.map { Int($0.rounded()) }
+                }
                 if let row = try Row.fetchOne(db, sql: "SELECT kcal, protein_g FROM v_nutrition_daily WHERE date = date('now', 'localtime')") {
                     card.kcalIn = row["kcal"]
                     card.proteinGrams = row["protein_g"]

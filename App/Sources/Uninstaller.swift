@@ -6,26 +6,12 @@ import ServiceManagement
 enum Uninstaller {
     static let linkedTools = ["fitvault", "fitvault-mcp"]
 
-    static func confirmAndRun(model: AppModel) async {
-        let dataFolder = model.vault.paths.root
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Uninstall FitVault?"
-        alert.informativeText = "FitVault will stop opening at login, disconnect from your AI apps, remove the fitvault command, move itself to the Trash and quit.\n\nYour data in \(AppLocation.display(dataFolder)) stays unless you tick the box below."
-        alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Also move my data to the Trash and delete the saved Garmin key and sign-in"
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else {
-            return
-        }
-        let deleteData = alert.suppressionButton?.state == .on
+    static func run(model: AppModel, removingData: Bool) async {
         var steps: [String] = []
         steps += removeLoginItem()
         steps += await disconnectAIApps(model: model)
         steps += removeLinkedTools()
-        if deleteData {
+        if removingData {
             steps += removeData(model: model)
         }
         steps += trashApp()
@@ -94,11 +80,20 @@ enum Uninstaller {
         return steps
     }
 
+    static func separateBackups(model: AppModel) -> URL? {
+        let paths = model.vault.paths
+        let backups = BackupManager.folder(for: model.settings, paths: paths).standardizedFileURL
+        guard !backups.path.hasPrefix(paths.root.standardizedFileURL.path + "/"), FileManager.default.fileExists(atPath: backups.path) else {
+            return nil
+        }
+        return backups
+    }
+
     static func removeData(model: AppModel) -> [String] {
         let manager = FileManager.default
         let paths = model.vault.paths
         var steps: [String] = []
-        let backups = BackupManager.folder(for: model.settings, paths: paths).standardizedFileURL
+        let backups = separateBackups(model: model)
         if manager.fileExists(atPath: paths.root.path) {
             do {
                 try manager.trashItem(at: paths.root, resultingItemURL: nil)
@@ -113,7 +108,7 @@ enum Uninstaller {
                 steps.append("Delete the \"\(Keychain.service)\" item \(account) in Keychain Access.")
             }
         }
-        if !backups.path.hasPrefix(paths.root.standardizedFileURL.path + "/"), manager.fileExists(atPath: backups.path) {
+        if let backups {
             steps.append("Your backups in \(AppLocation.display(backups)) were kept. Delete them if you don't need them.")
         }
         if let identifier = Bundle.main.bundleIdentifier {
