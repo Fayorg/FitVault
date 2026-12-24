@@ -96,7 +96,7 @@ extension VaultTools {
 
     func timelineGap(_ date: String, db: Database, settings: Settings, today: CalendarDate) throws -> String {
         guard settings.connectWebEnabled else {
-            return "Connect web is off, so FitVault has no stage timeline. It can be turned on in FitVault Settings › Connect web."
+            return "Connect web is off, so FitVault has no stage timeline. It can be turned on in FitVault Settings › Account."
         }
         let downloaded = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM raw_payload WHERE dataset = 'sleepStages' AND key = ?)", arguments: [date]) ?? false
         guard downloaded else {
@@ -117,7 +117,7 @@ extension VaultTools {
             return "Garmin returned no stage timeline for this night."
         }
         guard settings.connectWebRestoreArchived else {
-            return "Garmin archived this night. Restoring archived days is off in FitVault Settings › Connect web."
+            return "Garmin archived this night. Restoring archived days is off in FitVault Settings › Account."
         }
         return "Garmin archived this night. FitVault restores \(settings.connectWebRestoresPerDay) archived days a day, newest first, and this night is still waiting."
     }

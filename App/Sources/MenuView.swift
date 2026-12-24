@@ -302,7 +302,7 @@ struct MenuView: View {
         if model.settings.connectWebEnabled, pace?.throttle(.rateLimited) == nil, let error = model.connectWebError {
             MenuNotice(title: "Connect web", text: error, symbol: "globe") {
                 Button("Settings") {
-                    showSettings(.connectWeb)
+                    showSettings(.account)
                 }
             }
         }
@@ -346,17 +346,17 @@ struct MenuView: View {
             MenuCard {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        MetricLabel(title: "Heart rate", symbol: watch.isConnected ? "heart.fill" : "heart", tint: .metricHeart)
+                        MetricLabel(title: "Heart rate", symbol: watch.isLive ? "heart.fill" : "heart", tint: .metricHeart)
                         Spacer()
                         HStack(spacing: 5) {
-                            if watch.isConnected {
+                            if watch.isLive {
                                 Circle()
                                     .frame(width: 6, height: 6)
                             }
-                            Text(watch.isConnected ? "Live" : "Every 30 s")
+                            Text(WatchText.pace(watch))
                         }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(watch.isConnected ? Color.statusGood : Color.secondary)
+                        .foregroundStyle(watch.isLive ? Color.statusGood : Color.secondary)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         MetricValue(watch.heartRate.map(String.init) ?? "--", unit: "bpm", size: 30)

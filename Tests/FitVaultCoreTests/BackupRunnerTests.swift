@@ -413,6 +413,14 @@ struct BackupPlannerTests {
         #expect(again == settings)
     }
 
+    @Test("Settings files from before the watch options check in every 30 seconds")
+    func watchDefaults() throws {
+        let settings = try JSONDecoder().decode(Settings.self, from: Data(#"{"watchName":"Test Watch"}"#.utf8))
+        #expect(!settings.watchStaysConnected)
+        #expect(settings.watchCheckSeconds == 30)
+        #expect(settings.watchPauseMinutes == 5)
+    }
+
     @Test("Only changes to the connection need a new test")
     func connection() {
         var place = BackupPlace(id: "nas", kind: .smb, name: "NAS")

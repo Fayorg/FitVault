@@ -1,5 +1,6 @@
 import AppKit
 import FitVaultCore
+import FitVaultLive
 import Foundation
 import GarminPersonalAPI
 import GRDB
@@ -139,12 +140,23 @@ final class AppModel {
     }
 
     func configureWatch() {
-        watch.configure(
-            enabled: settings.watchConnection,
-            identifier: settings.watchIdentifier,
+        guard settings.watchConnection else {
+            watch.configure(nil)
+            return
+        }
+        watch.configure(WatchOptions(
+            identifier: settings.watchIdentifier.flatMap(UUID.init(uuidString:)),
             name: settings.watchName,
-            pairing: settings.watchPairing
-        )
+            pairing: settings.watchPairing,
+            schedule: watchSchedule
+        ))
+    }
+
+    var watchSchedule: WatchSchedule {
+        guard settings.watchStaysConnected else {
+            return .checkIn(every: max(settings.watchCheckSeconds, WatchSchedule.shortestCheckIn))
+        }
+        return .stayConnected(pauseEvery: settings.watchPauseMinutes > 0 ? settings.watchPauseMinutes * 60 : nil)
     }
 
     func useWatch(_ sensor: WatchConnection.Sensor) {
@@ -182,8 +194,14 @@ final class AppModel {
 
     private func observeSystem() {
         let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                self.watch.suspend()
+            }
+        })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in
+                self.watch.resume()
                 try? await Task.sleep(for: .seconds(60))
                 await self.tick()
             }
@@ -520,13 +538,13 @@ final class AppModel {
             let key = "connectWebSignInReminder-\(Int(state.signedInAt?.timeIntervalSince1970 ?? 0))"
             if !UserDefaults.standard.bool(forKey: key) {
                 UserDefaults.standard.set(true, forKey: key)
-                notify("Sign in to Garmin Connect again", body: "FitVault's Connect web sign-in has ended. Sign in again in Settings › Connect web. Your other Garmin data keeps syncing.")
+                notify("Sign in to Garmin Connect again", body: "FitVault's Connect web sign-in has ended. Sign in again in Settings › Account. Your other Garmin data keeps syncing.")
             }
         } else if state.refreshExpiresSoon(), let expiry = state.refreshTokenExpiresAt {
             let key = "connectWebExpiryReminder-\(Int(expiry.timeIntervalSince1970 / 86_400))"
             if !UserDefaults.standard.bool(forKey: key) {
                 UserDefaults.standard.set(true, forKey: key)
-                notify("Garmin Connect sign-in ends soon", body: "It ends \(expiry.formatted(date: .abbreviated, time: .shortened)). The next sync extends it; otherwise sign in again in Settings › Connect web.")
+                notify("Garmin Connect sign-in ends soon", body: "It ends \(expiry.formatted(date: .abbreviated, time: .shortened)). The next sync extends it; otherwise sign in again in Settings › Account.")
             }
         }
     }

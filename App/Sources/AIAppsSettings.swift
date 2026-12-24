@@ -31,7 +31,6 @@ struct AIAppsSettings: View {
     @State private var working: Set<String> = []
     @State private var notes: [String: Note] = [:]
     @State private var copied: String?
-    @State private var showsMissing = false
 
     var connector: Connector? {
         model.mcpExecutablePath.map { Connector(server: $0, environment: Self.environment) }
@@ -59,7 +58,7 @@ struct AIAppsSettings: View {
             PaneHeader(
                 pane: .aiApps,
                 title: "Ask AI about your data",
-                text: "FitVault runs on your Mac and nothing is exposed to the internet."
+                text: "Connect an app below, then ask it about your sleep, training or weight. FitVault can't be reached from the internet."
             ) {
                 EmptyView()
             }
@@ -91,7 +90,7 @@ struct AIAppsSettings: View {
                 } header: {
                     Text("On this Mac")
                 } footer: {
-                    SettingsNote("When an AI app uses a FitVault tool, the result becomes part of your conversation and goes to that app's provider, like anything else you type. Chats that run in the cloud, such as regular ChatGPT chats, can't reach FitVault.")
+                    SettingsNote("What an app reads from FitVault goes to its provider, like anything else you type. Chats that run in the cloud, such as regular ChatGPT chats, can't reach FitVault.", page: "ai-apps")
                 }
             } else {
                 Section {
@@ -101,28 +100,23 @@ struct AIAppsSettings: View {
             }
             AIPrivacySection()
             if let connector {
-                if !missing.isEmpty {
-                    Section {
-                        DisclosureGroup(isExpanded: $showsMissing) {
+                Section("Other apps") {
+                    if !missing.isEmpty {
+                        ExpandingRow(title: "Not found on this Mac", value: missing.count == 1 ? "1 app" : "\(missing.count) apps") {
                             ForEach(missing) { row in
                                 missingRow(row, connector)
                             }
-                        } label: {
-                            LabeledContent("Not found on this Mac", value: missing.count == 1 ? "1 app" : "\(missing.count) apps")
-                        }
-                    } footer: {
-                        if showsMissing {
                             SettingsNote("Installed somewhere FitVault can't see? Copy the config and add it in the app.")
                         }
                     }
-                }
-                Section("Other apps") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Any app that can run a local MCP server can use FitVault. Most accept this config:")
-                            .fixedSize(horizontal: false, vertical: true)
-                        snippet(connector.snippet(for: .other), id: "other")
+                    ExpandingRow(title: "Any other app") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Any app that can run a local MCP server can use FitVault. Most accept this config:")
+                                .fixedSize(horizontal: false, vertical: true)
+                            snippet(connector.snippet(for: .other), id: "other")
+                        }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
                 }
             }
         }

@@ -90,7 +90,7 @@ struct MenuBarLabel: View {
     var label: some View {
         if model.watch.showsHeartRate {
             HStack(spacing: 3) {
-                Image(systemName: model.watch.isConnected ? "heart.fill" : "heart")
+                Image(systemName: model.watch.isLive ? "heart.fill" : "heart")
                 Text(model.watch.heartRate.map(String.init) ?? "--")
                     .monospacedDigit()
             }

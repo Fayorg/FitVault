@@ -76,17 +76,108 @@ extension SettingsRow where Leading == EmptyView {
     }
 }
 
+struct ExpandingRow<Content: View>: View {
+    let title: String
+    var value: String?
+    @ViewBuilder var content: Content
+    @State private var isExpanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            Group {
+                content
+            }
+            .padding(.leading, 14)
+        } label: {
+            LabeledContent(title, value: value ?? "")
+                .padding(.bottom, isExpanded ? 6 : 0)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation {
+                        isExpanded.toggle()
+                    }
+                }
+        }
+    }
+}
+
+struct ExplanationRow: View {
+    let symbol: String
+    let title: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct ChoiceRow: View {
+    let title: String
+    let text: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(text)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
 struct SettingsNote: View {
+    static let documentation = "https://github.com/Fayorg/FitVault/blob/master/docs/"
+
     let text: String
     var style: AnyShapeStyle = AnyShapeStyle(.secondary)
+    var page: String?
 
-    init(_ text: String, style: some ShapeStyle = .secondary) {
+    init(_ text: String, style: some ShapeStyle = .secondary, page: String? = nil) {
         self.text = text
         self.style = AnyShapeStyle(style)
+        self.page = page
+    }
+
+    var content: AttributedString {
+        var content = AttributedString(text)
+        if let page {
+            var link = AttributedString("Learn more")
+            link.link = URL(string: "\(Self.documentation)\(page).md")
+            content += " " + link
+        }
+        return content
     }
 
     var body: some View {
-        Text(text)
+        Text(content)
             .font(.caption)
             .foregroundStyle(style)
             .multilineTextAlignment(.leading)

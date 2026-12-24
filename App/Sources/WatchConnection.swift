@@ -15,6 +15,8 @@ final class WatchConnection {
         case waiting
         case connecting
         case connected
+        case holding
+        case pausing
         case sampling
 
         init(_ status: WatchStatus) {
@@ -26,6 +28,8 @@ final class WatchConnection {
             case .waiting: self = .waiting
             case .connecting: self = .connecting
             case .connected: self = .connected
+            case .holding: self = .holding
+            case .pausing: self = .pausing
             case .sampling: self = .sampling
             }
         }
@@ -36,37 +40,17 @@ final class WatchConnection {
         let name: String
     }
 
-    struct Configuration: Equatable {
-        var identifier: String?
-        var name: String?
-        var pairing: Bool
-
-        var arguments: [String] {
-            var arguments: [String] = []
-            if let identifier {
-                arguments += ["--id", identifier]
-            }
-            if let name {
-                arguments += ["--name", name]
-            }
-            if pairing {
-                arguments.append("--pair")
-            }
-            return arguments
-        }
-    }
-
-    static let liveStaleAfter: TimeInterval = 10
-    static let sampleStaleAfter: TimeInterval = 90
+    static let broadcastStaleAfter: TimeInterval = 10
     static let restartDelay: Duration = .seconds(5)
 
     private(set) var status: Status = .off
     private(set) var heartRate: Int?
     private(set) var readings: [WatchMetric: Int] = [:]
     private(set) var pairing: WatchPairing?
+    private(set) var source: WatchSource?
     private(set) var sensors: [Sensor] = []
 
-    @ObservationIgnored private var configuration: Configuration?
+    @ObservationIgnored private var options: WatchOptions?
     @ObservationIgnored private var helper: Process?
     @ObservationIgnored private var helperInput: Pipe?
     @ObservationIgnored private var reader: Task<Void, Never>?
@@ -75,31 +59,34 @@ final class WatchConnection {
     @ObservationIgnored private var heartRateAt: Date?
     @ObservationIgnored private var readingsAt: Date?
 
-    var isConnected: Bool {
-        status == .connected
+    var schedule: WatchSchedule {
+        options?.schedule ?? .standard
     }
 
-    var isSampling: Bool {
-        status == .sampling
+    var isLive: Bool {
+        status == .connected || status == .holding
+    }
+
+    var hasReadings: Bool {
+        isLive || status == .sampling || status == .pausing
     }
 
     var showsHeartRate: Bool {
-        isConnected || (isSampling && heartRate != nil)
+        isLive || (hasReadings && heartRate != nil)
     }
 
     static var helperURL: URL? {
         Bundle.main.url(forAuxiliaryExecutable: "fitvault-watch")
     }
 
-    func configure(enabled: Bool, identifier: String?, name: String?, pairing: Bool) {
-        let next = enabled ? Configuration(identifier: identifier, name: name, pairing: pairing) : nil
-        guard next != configuration else {
+    func configure(_ next: WatchOptions?) {
+        guard next != options else {
             return
         }
-        configuration = next
+        options = next
         stopHelper()
         sensors = []
-        self.pairing = nil
+        pairing = nil
         guard let next else {
             status = .off
             return
@@ -108,22 +95,39 @@ final class WatchConnection {
     }
 
     func retryPairing() {
-        guard let configuration, configuration.pairing else {
+        guard let options, options.pairing else {
             return
         }
         stopHelper()
         pairing = nil
-        launch(configuration)
+        launch(options)
     }
 
-    private func launch(_ configuration: Configuration) {
+    func suspend() {
+        guard options != nil else {
+            return
+        }
+        stopHelper()
+        status = .waiting
+    }
+
+    func resume() {
+        guard let options, helper == nil else {
+            return
+        }
+        restart?.cancel()
+        restart = nil
+        launch(options)
+    }
+
+    private func launch(_ options: WatchOptions) {
         guard let url = Self.helperURL else {
             status = .unavailable
             return
         }
         let process = Process()
         process.executableURL = url
-        process.arguments = configuration.arguments
+        process.arguments = options.arguments
         let input = Pipe()
         let output = Pipe()
         process.standardInput = input
@@ -143,7 +147,7 @@ final class WatchConnection {
         }
         helper = process
         helperInput = input
-        status = configuration.identifier == nil && configuration.name == nil ? .searching : .waiting
+        status = options.identifier == nil && options.name == nil ? .searching : .waiting
         let lines = output.fileHandleForReading.bytes.lines
         reader = Task { [weak self] in
             do {
@@ -180,16 +184,16 @@ final class WatchConnection {
             return
         }
         stopHelper()
-        guard configuration != nil else {
+        guard options != nil else {
             return
         }
         status = .waiting
         restart = Task { [weak self] in
             try? await Task.sleep(for: Self.restartDelay)
-            guard !Task.isCancelled, let self, let configuration = self.configuration, self.helper == nil else {
+            guard !Task.isCancelled, let self, let options = self.options, self.helper == nil else {
                 return
             }
-            self.launch(configuration)
+            self.launch(options)
         }
     }
 
@@ -197,7 +201,7 @@ final class WatchConnection {
         switch event {
         case .status(let next):
             status = Status(next)
-            if next != .connected && next != .sampling {
+            if !hasReadings {
                 clearReadings()
             }
         case .sensor(let id, let name):
@@ -216,6 +220,8 @@ final class WatchConnection {
             }
         case .pairing(let state):
             pairing = state
+        case .source(let next):
+            source = next
         }
     }
 
@@ -224,6 +230,7 @@ final class WatchConnection {
         heartRateAt = nil
         readings = [:]
         readingsAt = nil
+        source = nil
     }
 
     private func startWatchdog() {
@@ -238,12 +245,12 @@ final class WatchConnection {
 
     private func expireStaleReadings() {
         let now = Date()
-        let heartRateLimit = isSampling ? Self.sampleStaleAfter : Self.liveStaleAfter
+        let heartRateLimit = status == .connected && source != .pairing ? Self.broadcastStaleAfter : schedule.readingsLast
         if let heartRateAt, now.timeIntervalSince(heartRateAt) > heartRateLimit {
             heartRate = nil
             self.heartRateAt = nil
         }
-        if isSampling, let readingsAt, now.timeIntervalSince(readingsAt) > Self.sampleStaleAfter {
+        if !isLive, let readingsAt, now.timeIntervalSince(readingsAt) > schedule.readingsLast {
             readings = [:]
             self.readingsAt = nil
         }
