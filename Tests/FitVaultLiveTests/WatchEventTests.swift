@@ -15,6 +15,8 @@ struct WatchEventTests {
         .heartRate(nil),
         .reading(WatchReading(.bodyBattery, 75)),
         .pairing(.refused),
+        .source(.broadcast),
+        .source(.pairing),
     ])
     func roundTrip(event: WatchEvent) throws {
         let line = try event.line()

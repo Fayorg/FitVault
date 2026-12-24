@@ -15,6 +15,7 @@ final class WatchMonitor: NSObject {
     static let reachWindow: Duration = .seconds(4)
     static let checkInLimit: Duration = .seconds(3)
     static let pairingLimit: Duration = .seconds(40)
+    static let takeOverDelay: TimeInterval = 2
 
     enum Link {
         case broadcast
@@ -37,6 +38,8 @@ final class WatchMonitor: NSObject {
     private var handles: [UInt8: MultiLink.Service] = [:]
     private var sampled: Set<MultiLink.Service> = []
     private var lastReadingAt: Date?
+    private var arbiter = HeartRateArbiter()
+    private var lastSource: WatchSource?
     private var timer: Task<Void, Never>?
     private var pairingHint: Task<Void, Never>?
     private var nextReach: Task<Void, Never>?
@@ -66,6 +69,14 @@ final class WatchMonitor: NSObject {
         }
         lastStatus = status
         emit(.status(status))
+    }
+
+    private func report(_ source: WatchSource) {
+        guard source != lastSource else {
+            return
+        }
+        lastSource = source
+        emit(.source(source))
     }
 
     private func resume() {
@@ -118,6 +129,8 @@ final class WatchMonitor: NSObject {
         handles = [:]
         sampled = []
         lastReadingAt = nil
+        arbiter = HeartRateArbiter()
+        lastSource = nil
     }
 
     private func drop() {
@@ -268,6 +281,12 @@ final class WatchMonitor: NSObject {
                 lastReadingAt = Date()
             }
             for reading in MultiLink.readings(service, payload: payload) {
+                if reading.metric == .heartRate {
+                    arbiter.receivePaired(reading.value, at: Date())
+                }
+                if link != .broadcast || reading.metric == .heartRate {
+                    report(.pairing)
+                }
                 emit(.reading(reading))
             }
             if link == .checkIn, sampled.count == MultiLink.Service.allCases.count {
@@ -374,7 +393,11 @@ extension WatchMonitor: @preconcurrency CBCentralManagerDelegate {
         if stayed {
             report(ending == .finished ? .pausing : .waiting)
         }
-        reachAgain(after: ending)
+        if ended == .broadcast {
+            reachOut(after: Self.takeOverDelay)
+        } else {
+            reachAgain(after: ending)
+        }
         resume()
     }
 }
@@ -471,8 +494,18 @@ extension WatchMonitor: @preconcurrency CBPeripheralDelegate {
             guard let measurement = HeartRateMeasurement(value) else {
                 return
             }
-            lastReadingAt = Date()
-            emit(.heartRate(measurement.isUsable ? measurement.beatsPerMinute : nil))
+            let now = Date()
+            let value = measurement.isUsable ? measurement.beatsPerMinute : nil
+            lastReadingAt = now
+            switch arbiter.receiveBroadcast(value, at: now) {
+            case .use:
+                report(.broadcast)
+                emit(.heartRate(value))
+            case .confirmsPairing:
+                emit(.heartRate(value))
+            case .ignore:
+                break
+            }
         case Self.multiLinkNotify:
             receive(MultiLink.Message(value))
         default:

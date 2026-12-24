@@ -47,6 +47,7 @@ final class WatchConnection {
     private(set) var heartRate: Int?
     private(set) var readings: [WatchMetric: Int] = [:]
     private(set) var pairing: WatchPairing?
+    private(set) var source: WatchSource?
     private(set) var sensors: [Sensor] = []
 
     @ObservationIgnored private var options: WatchOptions?
@@ -219,6 +220,8 @@ final class WatchConnection {
             }
         case .pairing(let state):
             pairing = state
+        case .source(let next):
+            source = next
         }
     }
 
@@ -227,6 +230,7 @@ final class WatchConnection {
         heartRateAt = nil
         readings = [:]
         readingsAt = nil
+        source = nil
     }
 
     private func startWatchdog() {
@@ -241,7 +245,7 @@ final class WatchConnection {
 
     private func expireStaleReadings() {
         let now = Date()
-        let heartRateLimit = status == .connected ? Self.broadcastStaleAfter : schedule.readingsLast
+        let heartRateLimit = status == .connected && source != .pairing ? Self.broadcastStaleAfter : schedule.readingsLast
         if let heartRateAt, now.timeIntervalSince(heartRateAt) > heartRateLimit {
             heartRate = nil
             self.heartRateAt = nil

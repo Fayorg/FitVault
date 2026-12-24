@@ -19,6 +19,11 @@ public enum WatchPairing: String, Codable, Sendable {
     case refused
 }
 
+public enum WatchSource: String, Codable, Sendable {
+    case broadcast
+    case pairing
+}
+
 public enum WatchMetric: String, Codable, Sendable, CaseIterable {
     case heartRate
     case restingHeartRate
@@ -48,6 +53,7 @@ public enum WatchEvent: Codable, Equatable, Sendable {
     case heartRate(Int?)
     case reading(WatchReading)
     case pairing(WatchPairing)
+    case source(WatchSource)
 
     public init(line: String) throws {
         self = try JSONDecoder().decode(WatchEvent.self, from: Data(line.utf8))
