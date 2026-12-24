@@ -26,7 +26,7 @@ You need macOS 14 or later and a Garmin Personal API key, which you can create [
 1. **[Download FitVault](https://fayorg.github.io/FitVault/download/)**, open the disk image and drag FitVault to Applications.
 2. Open it, paste your key and choose how much history to download.
 
-FitVault keeps itself up to date. To get new features early, turn on **Get beta updates** in Settings > Updates.
+FitVault keeps itself up to date. To get new features early, turn on **Get beta updates** in Settings > General.
 
 To remove it, click **Uninstall…** in Settings > General. It asks whether to keep your data.
 

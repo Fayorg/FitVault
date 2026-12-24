@@ -27,7 +27,7 @@ The views `v_week`, `v_weight_daily` and `v_nutrition_daily` have weekly and dai
 
 ## Syncing
 
-FitVault syncs every 3 hours. If your Mac was asleep or offline, it catches up when it's back. You can change the interval in Settings > General.
+FitVault syncs every 3 hours. If your Mac was asleep or offline, it catches up when it's back. You can change the interval in Settings > Data.
 
 Each sync downloads the last three days again, so late uploads and edits are picked up. Then it continues with your older history. You can stop it at any time and it picks up where it left off.
 

@@ -9,13 +9,13 @@ It's off by default. **This is not an official API.** Garmin can change or block
 
 ## Signing in
 
-Click **Sign in with Garmin…** in Settings > Connect web, or run `fitvault connect login`. You sign in on Garmin's page in your browser, so FitVault never sees your password. It only keeps the session, in your Keychain.
+Click **Sign in with Garmin…** in Settings > Account, or run `fitvault connect login`. You sign in on Garmin's page in your browser, so FitVault never sees your password. It only keeps the session, in your Keychain.
 
 The sign-in lasts 30 days and renews itself while FitVault syncs. If Garmin ends it, FitVault asks you to sign in again.
 
 ## Older days
 
-Garmin archives this data after a few months. FitVault asks Garmin to restore up to 20 archived days per day, newest first, and downloads them when they're ready. Two and a half years take about a month. You can see the progress in Settings > Connect web and turn it off there.
+Garmin archives this data after a few months. FitVault asks Garmin to restore up to 20 archived days per day, newest first, and downloads them when they're ready. Two and a half years take about a month. You can see the progress in Settings > Account and turn it off there.
 
 ## If it stops working
 
