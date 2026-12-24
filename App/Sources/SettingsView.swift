@@ -639,8 +639,8 @@ struct WatchSettings: View {
                 if let name = model.settings.watchName {
                     SettingsRow(
                         title: name,
-                        detail: statusText,
-                        detailStyle: watch.isConnected || watch.isSampling ? AnyShapeStyle(Color.statusGood) : AnyShapeStyle(.secondary)
+                        detail: WatchText.status(watch),
+                        detailStyle: watch.hasReadings ? AnyShapeStyle(Color.statusGood) : AnyShapeStyle(.secondary)
                     ) {
                         IconTile(symbol: "dot.radiowaves.left.and.right", color: .blue, size: 28)
                     } control: {
@@ -722,19 +722,6 @@ struct WatchSettings: View {
             }
         case nil:
             LabeledContent("Pairing", value: "Pairs the next time the watch is reachable")
-        }
-    }
-
-    var statusText: String {
-        switch watch.status {
-        case .connected:
-            return watch.heartRate.map { "Connected · \($0) bpm" } ?? "Connected"
-        case .sampling:
-            return watch.heartRate.map { "Every 30 s · \($0) bpm" } ?? "Reading every 30 s"
-        case .connecting:
-            return "Connecting…"
-        default:
-            return "Waiting for the broadcast"
         }
     }
 }

@@ -8,6 +8,8 @@ public enum WatchStatus: String, Codable, Sendable {
     case waiting
     case connecting
     case connected
+    case holding
+    case pausing
     case sampling
 }
 

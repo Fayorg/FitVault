@@ -141,7 +141,11 @@ struct RestoreTests {
         try bench.vault.updateSettings { $0.syncIntervalHours = 4 }
         _ = try await bench.runner.run()
         let origin = try await bench.newest()
-        try bench.vault.updateSettings { $0.syncIntervalHours = 9 }
+        try bench.vault.updateSettings {
+            $0.syncIntervalHours = 9
+            $0.watchStaysConnected = true
+            $0.watchPauseMinutes = 15
+        }
         try bench.addRemote()
         let opened = try await bench.restorer.open(origin)
         defer { opened.discard() }
@@ -151,6 +155,8 @@ struct RestoreTests {
         _ = try await bench.restorer.restore(opened, from: origin, options: RestoreOptions(restoresSettings: true), database: bench.database)
         let settings = try bench.vault.loadSettings()
         #expect(settings.syncIntervalHours == 4)
+        #expect(settings.watchStaysConnected)
+        #expect(settings.watchPauseMinutes == 15)
         #expect(settings.backupPlaces.map(\.id) == ["this-mac", "nas"])
         _ = try await bench.restorer.undo(database: bench.database)
         #expect(try bench.vault.loadSettings().syncIntervalHours == 9)

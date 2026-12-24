@@ -60,6 +60,9 @@ public struct Settings: Codable, Sendable, Hashable {
     public var watchIdentifier: String?
     public var watchName: String?
     public var watchPairing: Bool
+    public var watchStaysConnected: Bool
+    public var watchCheckSeconds: Int
+    public var watchPauseMinutes: Int
 
     public init(
         historyChoice: HistoryChoice? = nil,
@@ -83,7 +86,10 @@ public struct Settings: Codable, Sendable, Hashable {
         watchConnection: Bool = false,
         watchIdentifier: String? = nil,
         watchName: String? = nil,
-        watchPairing: Bool = false
+        watchPairing: Bool = false,
+        watchStaysConnected: Bool = false,
+        watchCheckSeconds: Int = 30,
+        watchPauseMinutes: Int = 5
     ) {
         self.historyChoice = historyChoice
         self.historyStart = historyStart
@@ -107,6 +113,9 @@ public struct Settings: Codable, Sendable, Hashable {
         self.watchIdentifier = watchIdentifier
         self.watchName = watchName
         self.watchPairing = watchPairing
+        self.watchStaysConnected = watchStaysConnected
+        self.watchCheckSeconds = watchCheckSeconds
+        self.watchPauseMinutes = watchPauseMinutes
     }
 
     public init(from decoder: any Decoder) throws {
@@ -137,6 +146,9 @@ public struct Settings: Codable, Sendable, Hashable {
         watchIdentifier = try container.decodeIfPresent(String.self, forKey: .watchIdentifier)
         watchName = try container.decodeIfPresent(String.self, forKey: .watchName)
         watchPairing = try container.decodeIfPresent(Bool.self, forKey: .watchPairing) ?? defaults.watchPairing
+        watchStaysConnected = try container.decodeIfPresent(Bool.self, forKey: .watchStaysConnected) ?? defaults.watchStaysConnected
+        watchCheckSeconds = try container.decodeIfPresent(Int.self, forKey: .watchCheckSeconds) ?? defaults.watchCheckSeconds
+        watchPauseMinutes = try container.decodeIfPresent(Int.self, forKey: .watchPauseMinutes) ?? defaults.watchPauseMinutes
     }
 
     private enum OldKeys: String, CodingKey {
@@ -201,6 +213,9 @@ public struct Settings: Codable, Sendable, Hashable {
         copy.watchIdentifier = watchIdentifier
         copy.watchName = watchName
         copy.watchPairing = watchPairing
+        copy.watchStaysConnected = watchStaysConnected
+        copy.watchCheckSeconds = watchCheckSeconds
+        copy.watchPauseMinutes = watchPauseMinutes
         copy.apiKeyExpiry = apiKeyExpiry
         return copy
     }

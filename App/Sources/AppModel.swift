@@ -1,5 +1,6 @@
 import AppKit
 import FitVaultCore
+import FitVaultLive
 import Foundation
 import GarminPersonalAPI
 import GRDB
@@ -139,12 +140,23 @@ final class AppModel {
     }
 
     func configureWatch() {
-        watch.configure(
-            enabled: settings.watchConnection,
-            identifier: settings.watchIdentifier,
+        guard settings.watchConnection else {
+            watch.configure(nil)
+            return
+        }
+        watch.configure(WatchOptions(
+            identifier: settings.watchIdentifier.flatMap(UUID.init(uuidString:)),
             name: settings.watchName,
-            pairing: settings.watchPairing
-        )
+            pairing: settings.watchPairing,
+            schedule: watchSchedule
+        ))
+    }
+
+    var watchSchedule: WatchSchedule {
+        guard settings.watchStaysConnected else {
+            return .checkIn(every: max(settings.watchCheckSeconds, WatchSchedule.shortestCheckIn))
+        }
+        return .stayConnected(pauseEvery: settings.watchPauseMinutes > 0 ? settings.watchPauseMinutes * 60 : nil)
     }
 
     func useWatch(_ sensor: WatchConnection.Sensor) {
@@ -182,8 +194,14 @@ final class AppModel {
 
     private func observeSystem() {
         let center = NSWorkspace.shared.notificationCenter
+        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                self.watch.suspend()
+            }
+        })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in
+                self.watch.resume()
                 try? await Task.sleep(for: .seconds(60))
                 await self.tick()
             }

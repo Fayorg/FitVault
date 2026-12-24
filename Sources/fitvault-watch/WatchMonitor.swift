@@ -11,19 +11,18 @@ final class WatchMonitor: NSObject {
     static let multiLinkWrite = CBUUID(string: MultiLink.writeUUID)
     static let connectLimit: Duration = .seconds(10)
     static let silenceLimit: TimeInterval = 15
-    static let sampleInterval: Duration = .seconds(30)
-    static let sampleWindow: Duration = .seconds(4)
-    static let sampleHold: Duration = .seconds(3)
+    static let staySilenceLimit: TimeInterval = 120
+    static let reachWindow: Duration = .seconds(4)
+    static let checkInLimit: Duration = .seconds(3)
     static let pairingLimit: Duration = .seconds(40)
 
     enum Link {
-        case live
-        case sample
+        case broadcast
+        case checkIn
+        case stay
     }
 
-    private let identifier: UUID?
-    private let name: String?
-    private let pairing: Bool
+    private let options: WatchOptions
     private let emit: @MainActor (WatchEvent) -> Void
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -37,15 +36,14 @@ final class WatchMonitor: NSObject {
     private var write: CBCharacteristic?
     private var handles: [UInt8: MultiLink.Service] = [:]
     private var sampled: Set<MultiLink.Service> = []
-    private var lastHeartRateAt: Date?
+    private var lastReadingAt: Date?
     private var timer: Task<Void, Never>?
     private var pairingHint: Task<Void, Never>?
-    private var sampler: Task<Void, Never>?
+    private var nextReach: Task<Void, Never>?
+    private var reachedOutAt = Date()
 
-    init(identifier: UUID?, name: String?, pairing: Bool, emit: @escaping @MainActor (WatchEvent) -> Void) {
-        self.identifier = identifier
-        self.name = name
-        self.pairing = pairing
+    init(options: WatchOptions, emit: @escaping @MainActor (WatchEvent) -> Void) {
+        self.options = options
         self.emit = emit
         super.init()
     }
@@ -55,11 +53,11 @@ final class WatchMonitor: NSObject {
     }
 
     private var hasTarget: Bool {
-        identifier != nil || name != nil
+        options.identifier != nil || options.name != nil
     }
 
     private var usesMultiLink: Bool {
-        pairing && pairingState != .refused
+        options.pairing && pairingState != .refused
     }
 
     private func report(_ status: WatchStatus) {
@@ -89,12 +87,14 @@ final class WatchMonitor: NSObject {
         default:
             return
         }
-        if lastStatus != .sampling {
+        if lastStatus != .sampling, lastStatus != .pausing {
             report(hasTarget ? .waiting : .searching)
         }
         central.stopScan()
         central.scanForPeripherals(withServices: [Self.heartRateService])
-        startSampling()
+        if nextReach == nil {
+            reachOut(after: 0)
+        }
     }
 
     private func connect(_ candidate: CBPeripheral, as kind: Link) {
@@ -117,7 +117,7 @@ final class WatchMonitor: NSObject {
         write = nil
         handles = [:]
         sampled = []
-        lastHeartRateAt = nil
+        lastReadingAt = nil
     }
 
     private func drop() {
@@ -144,45 +144,53 @@ final class WatchMonitor: NSObject {
         }
     }
 
-    private func startSampling() {
-        guard usesMultiLink, identifier != nil, sampler == nil else {
+    private func reachOut(after delay: TimeInterval) {
+        nextReach?.cancel()
+        nextReach = nil
+        guard usesMultiLink, options.identifier != nil else {
             return
         }
-        sampler = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.sample()
-                try? await Task.sleep(for: Self.sampleInterval)
+        nextReach = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else {
+                return
             }
+            self.nextReach = nil
+            self.reachOut()
         }
     }
 
-    private func stopSampling() {
-        sampler?.cancel()
-        sampler = nil
-    }
-
-    private func sample() {
-        guard usesMultiLink, peripheral == nil, let central, central.state == .poweredOn, let identifier,
-              let known = central.retrievePeripherals(withIdentifiers: [identifier]).first
-        else {
+    private func reachOut() {
+        guard usesMultiLink, peripheral == nil, let central, central.state == .poweredOn, let identifier = options.identifier else {
             return
         }
-        connect(known, as: .sample)
-        schedule(after: Self.sampleWindow) { monitor in
+        reachedOutAt = Date()
+        guard let known = central.retrievePeripherals(withIdentifiers: [identifier]).first else {
+            reachAgain(after: .unreachable)
+            return
+        }
+        switch options.schedule {
+        case .checkIn: connect(known, as: .checkIn)
+        case .stayConnected: connect(known, as: .stay)
+        }
+        schedule(after: Self.reachWindow) { monitor in
             guard !monitor.connected else {
                 return
             }
             monitor.drop()
             monitor.reset()
-            if monitor.lastStatus == .sampling {
-                monitor.report(.waiting)
-            }
+            monitor.report(.waiting)
+            monitor.reachAgain(after: .unreachable)
             monitor.resume()
         }
     }
 
-    private func finishSample() {
-        guard link == .sample, !finishing else {
+    private func reachAgain(after ending: WatchSchedule.Ending) {
+        reachOut(after: options.schedule.secondsUntilNext(after: ending, elapsed: Date().timeIntervalSince(reachedOutAt)))
+    }
+
+    private func letGo() {
+        guard link == .checkIn || link == .stay, !finishing else {
             return
         }
         finishing = true
@@ -196,13 +204,27 @@ final class WatchMonitor: NSObject {
 
     private func watchSilence() {
         schedule(after: .seconds(5)) { monitor in
-            guard monitor.link == .live, let last = monitor.lastHeartRateAt else {
+            guard monitor.link == .broadcast, let last = monitor.lastReadingAt else {
                 return
             }
             if Date().timeIntervalSince(last) > Self.silenceLimit {
                 monitor.drop()
             } else {
                 monitor.watchSilence()
+            }
+        }
+    }
+
+    private func watchStay(until pause: Date?) {
+        schedule(after: .seconds(5)) { monitor in
+            guard monitor.link == .stay, let last = monitor.lastReadingAt else {
+                return
+            }
+            let now = Date()
+            if pause.map({ $0 <= now }) ?? false || now.timeIntervalSince(last) > Self.staySilenceLimit {
+                monitor.letGo()
+            } else {
+                monitor.watchStay(until: pause)
             }
         }
     }
@@ -237,17 +259,19 @@ final class WatchMonitor: NSObject {
             guard let service = handles[handle] else {
                 return
             }
-            if link == .sample {
+            if link == .checkIn {
                 if sampled.isEmpty {
                     report(.sampling)
                 }
                 sampled.insert(service)
+            } else {
+                lastReadingAt = Date()
             }
             for reading in MultiLink.readings(service, payload: payload) {
                 emit(.reading(reading))
             }
-            if link == .sample, sampled.count == MultiLink.Service.allCases.count {
-                finishSample()
+            if link == .checkIn, sampled.count == MultiLink.Service.allCases.count {
+                letGo()
             }
         case .refused, .closed, .ignored:
             break
@@ -270,11 +294,15 @@ final class WatchMonitor: NSObject {
 
 extension WatchMonitor: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state != .poweredOn, peripheral != nil {
-            let wasLive = link == .live
-            reset()
-            if wasLive {
-                emit(.heartRate(nil))
+        if central.state != .poweredOn {
+            nextReach?.cancel()
+            nextReach = nil
+            if peripheral != nil {
+                let wasBroadcast = link == .broadcast
+                reset()
+                if wasBroadcast {
+                    emit(.heartRate(nil))
+                }
             }
         }
         resume()
@@ -288,11 +316,11 @@ extension WatchMonitor: @preconcurrency CBCentralManagerDelegate {
             }
             return
         }
-        guard peripheral.identifier == identifier || (name != nil && advertisedName == name), self.peripheral == nil else {
+        guard peripheral.identifier == options.identifier || (options.name != nil && advertisedName == options.name), self.peripheral == nil else {
             return
         }
         report(.connecting)
-        connect(peripheral, as: .live)
+        connect(peripheral, as: .broadcast)
         schedule(after: Self.connectLimit) { monitor in
             guard !monitor.connected else {
                 return
@@ -310,14 +338,15 @@ extension WatchMonitor: @preconcurrency CBCentralManagerDelegate {
         }
         connected = true
         switch link {
-        case .live:
+        case .broadcast:
             central.stopScan()
             report(.connected)
-            lastHeartRateAt = Date()
+            lastReadingAt = Date()
             watchSilence()
             peripheral.discoverServices(usesMultiLink ? [Self.heartRateService, Self.multiLinkService] : [Self.heartRateService])
-        case .sample:
-            schedule(after: Self.pairingLimit) { $0.finishSample() }
+        case .checkIn, .stay:
+            central.stopScan()
+            schedule(after: Self.pairingLimit) { $0.letGo() }
             peripheral.discoverServices([Self.multiLinkService])
         }
     }
@@ -327,6 +356,7 @@ extension WatchMonitor: @preconcurrency CBCentralManagerDelegate {
             return
         }
         reset()
+        reachAgain(after: .unreachable)
         retryLater()
     }
 
@@ -334,11 +364,17 @@ extension WatchMonitor: @preconcurrency CBCentralManagerDelegate {
         guard peripheral == self.peripheral else {
             return
         }
-        let wasLive = link == .live
+        let ended = link
+        let ending: WatchSchedule.Ending = finishing ? .finished : .lost
+        let stayed = ended == .stay && lastStatus == .holding
         reset()
-        if wasLive {
+        if ended == .broadcast {
             emit(.heartRate(nil))
         }
+        if stayed {
+            report(ending == .finished ? .pausing : .waiting)
+        }
+        reachAgain(after: ending)
         resume()
     }
 }
@@ -359,8 +395,8 @@ extension WatchMonitor: @preconcurrency CBPeripheralDelegate {
                 break
             }
         }
-        if link == .sample, !services.contains(where: { $0.uuid == Self.multiLinkService }) {
-            finishSample()
+        if link != .broadcast, !services.contains(where: { $0.uuid == Self.multiLinkService }) {
+            letGo()
         }
     }
 
@@ -384,9 +420,7 @@ extension WatchMonitor: @preconcurrency CBPeripheralDelegate {
             return
         }
         guard let notify, write != nil else {
-            if link == .sample {
-                finishSample()
-            }
+            letGo()
             return
         }
         peripheral.setNotifyValue(true, for: notify)
@@ -402,11 +436,8 @@ extension WatchMonitor: @preconcurrency CBPeripheralDelegate {
             if Self.isPairingError(error) {
                 pairingState = .refused
                 emit(.pairing(.refused))
-                stopSampling()
             }
-            if link == .sample {
-                finishSample()
-            }
+            letGo()
             return
         }
         guard characteristic.isNotifying else {
@@ -419,8 +450,15 @@ extension WatchMonitor: @preconcurrency CBPeripheralDelegate {
         for service in MultiLink.Service.allCases {
             send(MultiLink.register(service))
         }
-        if link == .sample {
-            schedule(after: Self.sampleHold) { $0.finishSample() }
+        switch link {
+        case .checkIn:
+            schedule(after: Self.checkInLimit) { $0.letGo() }
+        case .stay:
+            report(.holding)
+            lastReadingAt = Date()
+            watchStay(until: options.schedule.pauseInterval.map { Date().addingTimeInterval($0) })
+        case .broadcast, nil:
+            break
         }
     }
 
@@ -433,7 +471,7 @@ extension WatchMonitor: @preconcurrency CBPeripheralDelegate {
             guard let measurement = HeartRateMeasurement(value) else {
                 return
             }
-            lastHeartRateAt = Date()
+            lastReadingAt = Date()
             emit(.heartRate(measurement.isUsable ? measurement.beatsPerMinute : nil))
         case Self.multiLinkNotify:
             receive(MultiLink.Message(value))
