@@ -26,6 +26,29 @@ enum WatchText {
         }
     }
 
+    static func name(_ source: WatchSource) -> String {
+        switch source {
+        case .pairing: "Pairing"
+        case .broadcast: "Heart rate broadcast"
+        }
+    }
+
+    static func symbol(_ source: WatchSource) -> String {
+        switch source {
+        case .pairing: "link"
+        case .broadcast: "dot.radiowaves.left.and.right"
+        }
+    }
+
+    static func detail(_ source: WatchSource, watch: WatchConnection, isPaired: Bool) -> String? {
+        switch source {
+        case .pairing:
+            watch.status == .connected ? "Live as long as the watch broadcasts, even next to your phone." : nil
+        case .broadcast:
+            isPaired ? "Heart rate only, until the pairing answers." : "Heart rate only."
+        }
+    }
+
     static func status(_ watch: WatchConnection) -> String {
         let heartRate = watch.heartRate.map { " · \($0) bpm" } ?? ""
         switch watch.status {

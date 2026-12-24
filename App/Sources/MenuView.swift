@@ -302,7 +302,7 @@ struct MenuView: View {
         if model.settings.connectWebEnabled, pace?.throttle(.rateLimited) == nil, let error = model.connectWebError {
             MenuNotice(title: "Connect web", text: error, symbol: "globe") {
                 Button("Settings") {
-                    showSettings(.connectWeb)
+                    showSettings(.account)
                 }
             }
         }

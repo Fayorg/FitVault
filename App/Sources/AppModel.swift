@@ -538,13 +538,13 @@ final class AppModel {
             let key = "connectWebSignInReminder-\(Int(state.signedInAt?.timeIntervalSince1970 ?? 0))"
             if !UserDefaults.standard.bool(forKey: key) {
                 UserDefaults.standard.set(true, forKey: key)
-                notify("Sign in to Garmin Connect again", body: "FitVault's Connect web sign-in has ended. Sign in again in Settings › Connect web. Your other Garmin data keeps syncing.")
+                notify("Sign in to Garmin Connect again", body: "FitVault's Connect web sign-in has ended. Sign in again in Settings › Account. Your other Garmin data keeps syncing.")
             }
         } else if state.refreshExpiresSoon(), let expiry = state.refreshTokenExpiresAt {
             let key = "connectWebExpiryReminder-\(Int(expiry.timeIntervalSince1970 / 86_400))"
             if !UserDefaults.standard.bool(forKey: key) {
                 UserDefaults.standard.set(true, forKey: key)
-                notify("Garmin Connect sign-in ends soon", body: "It ends \(expiry.formatted(date: .abbreviated, time: .shortened)). The next sync extends it; otherwise sign in again in Settings › Connect web.")
+                notify("Garmin Connect sign-in ends soon", body: "It ends \(expiry.formatted(date: .abbreviated, time: .shortened)). The next sync extends it; otherwise sign in again in Settings › Account.")
             }
         }
     }
