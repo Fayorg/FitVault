@@ -15,7 +15,7 @@ private final class GuardedHarness {
     private(set) var listener: AppListener?
     let client = ClientInfo(name: "claude-code")
 
-    init(asking: Bool = true, patience: Duration = .seconds(20), folder: String = "fv-ask-\(UUID().uuidString.prefix(8))") throws {
+    init(asking: Bool = true, patience: Duration = .ample, folder: String = "fv-ask-\(UUID().uuidString.prefix(8))") throws {
         vault = Vault(paths: Paths(root: FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)))
         desk = ApprovalDesk(patience: patience)
         self.patience = patience
@@ -36,7 +36,7 @@ private final class GuardedHarness {
         }
     }
 
-    func runner(launchTimeout: Duration = .seconds(5), launch: AppClient.Launcher? = nil) -> ToolRunner {
+    func runner(launchTimeout: Duration = .ample, launch: AppClient.Launcher? = nil) -> ToolRunner {
         ToolRunner(vault: vault, launchTimeout: launchTimeout, launch: launch)
     }
 
@@ -47,20 +47,14 @@ private final class GuardedHarness {
     }
 
     func question() async throws -> PendingApproval {
-        for _ in 0..<500 {
-            if let first = desk.pending.first {
-                return first
-            }
-            try await Task.sleep(for: .milliseconds(10))
+        guard await eventually({ !desk.pending.isEmpty }), let first = desk.pending.first else {
+            throw ToolError("No question appeared.")
         }
-        throw ToolError("No question appeared.")
+        return first
     }
 
     func isQuiet() async -> Bool {
-        for _ in 0..<500 where !desk.pending.isEmpty {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return desk.pending.isEmpty
+        await eventually { desk.pending.isEmpty }
     }
 
     func meals() throws -> Int {
@@ -205,7 +199,8 @@ struct GuardedVaultTests {
                 try? harness.listen()
             }
         })
-        #expect(try await !runner.call("vault_overview", arguments: nil, client: harness.client).isError)
+        let answer = try await runner.call("vault_overview", arguments: nil, client: harness.client)
+        #expect(!answer.isError, "\(answer.text)")
     }
 
     @Test("Without a choice in the settings, or without settings, FitVault asks")

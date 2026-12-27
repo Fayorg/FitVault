@@ -90,12 +90,12 @@ private final class LockedHarness {
     let presence = FakeDoor()
     let app: Vault
     let outside: Vault
-    let desk = ApprovalDesk(patience: .seconds(20))
+    let desk = ApprovalDesk(patience: .ample)
     let door: UnlockDesk
     private(set) var opened = 0
     private var listener: AppListener?
 
-    init(patience: Duration = .seconds(20)) async throws {
+    init(patience: Duration = .ample) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("fv-lock-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let paths = Paths(root: root)
         let first = Self.vault(paths)
@@ -145,13 +145,10 @@ private final class LockedHarness {
     }
 
     func question() async throws -> PendingApproval {
-        for _ in 0..<500 {
-            if let first = desk.pending.first {
-                return first
-            }
-            try await Task.sleep(for: .milliseconds(10))
+        guard await eventually({ !desk.pending.isEmpty }), let first = desk.pending.first else {
+            throw ToolError("No question appeared.")
         }
-        throw ToolError("No question appeared.")
+        return first
     }
 
     func ask(_ tool: String = "sleep") async throws -> ToolAnswer {
@@ -205,10 +202,7 @@ struct LockedVaultTests {
         #expect(try await harness.ask() == .failure(ApprovalReply.unlocking))
         #expect(harness.door.isAsking)
         harness.presence.reply = .yes
-        for _ in 0..<500 where harness.door.isLocked {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(!harness.door.isLocked)
+        #expect(await eventually { !harness.door.isLocked })
     }
 
     @Test("When Touch ID is cancelled, the app asks for the password, and closing that window refuses")
@@ -219,9 +213,7 @@ struct LockedVaultTests {
         harness.door.askForPassword = { windows += 1 }
         harness.presence.reply = .no
         let waiting = Task { try await harness.ask() }
-        for _ in 0..<500 where windows == 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        #expect(await eventually { windows > 0 })
         #expect(windows == 1)
         #expect(harness.door.isAsking)
         #expect(harness.door.caller != nil)
@@ -374,10 +366,7 @@ struct LockedVaultTests {
         _ = try await harness.question()
         call.cancel()
         _ = try? await call.value
-        for _ in 0..<500 where !harness.desk.pending.isEmpty {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(harness.desk.pending.isEmpty)
+        #expect(await eventually { harness.desk.pending.isEmpty })
     }
 
     @Test("Without the app, a command says so")
