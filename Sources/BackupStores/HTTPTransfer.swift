@@ -31,6 +31,18 @@ public enum HTTPBody: Sendable {
     case none
     case data(Data)
     case file(URL)
+
+    var size: Int64 {
+        switch self {
+        case .none:
+            return 0
+        case .data(let data):
+            return Int64(data.count)
+        case .file(let file):
+            let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+            return (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        }
+    }
 }
 
 public protocol HTTPTransfer: Sendable {
@@ -85,6 +97,7 @@ public final class URLSessionTransfer: HTTPTransfer {
 
     public func send(_ request: URLRequest, body: HTTPBody, progress: @escaping TransferProgress) async throws -> HTTPReply {
         let watcher = TransferWatcher(upload: progress)
+        let size = body.size
         do {
             let (data, response): (Data, URLResponse)
             switch body {
@@ -95,7 +108,11 @@ public final class URLSessionTransfer: HTTPTransfer {
             case .file(let file):
                 (data, response) = try await session.upload(for: request, fromFile: file, delegate: watcher)
             }
-            return try Self.reply(response, body: data)
+            let reply = try Self.reply(response, body: data)
+            if reply.succeeded {
+                watcher.report(sent: size)
+            }
+            return reply
         } catch {
             throw Self.translated(error, host: request.url?.host())
         }
@@ -153,11 +170,23 @@ public final class URLSessionTransfer: HTTPTransfer {
 final class TransferWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let upload: TransferProgress?
     private let download: TransferProgress?
+    private let lock = NSLock()
+    private var sent: Int64 = 0
     private var observation: NSKeyValueObservation?
 
     init(upload: TransferProgress? = nil, download: TransferProgress? = nil) {
         self.upload = upload
         self.download = download
+    }
+
+    func report(sent total: Int64) {
+        lock.withLock {
+            guard total > sent else {
+                return
+            }
+            sent = total
+            upload?(total)
+        }
     }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
@@ -170,7 +199,7 @@ final class TransferWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        upload?(totalBytesSent)
+        report(sent: totalBytesSent)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
