@@ -11,7 +11,7 @@ Everything is in `~/Library/Application Support/FitVault`:
 | `before-upgrade/` | A copy of the database from before each of the last 3 upgrades |
 | `settings.json` | Your settings |
 
-Your Garmin key and passwords are in the Keychain, not in this folder. With the [vault lock](ai-apps.md#lock-your-vault) on, they are in this folder instead, and your data here is encrypted, except your exports and any older readable backups.
+Your Garmin key and passwords are in the Keychain, not in this folder. With the [lock](security.md) on, they are in this folder instead, and your data here is encrypted, except your exports and any older readable backups.
 
 To use another folder, set `FITVAULT_HOME` or pass `--home` to the `fitvault` command.
 
@@ -19,7 +19,7 @@ To go back to a database from before an upgrade, quit FitVault and copy the one 
 
 ## The database
 
-It's a normal SQLite file, so you can open it with any SQLite tool, unless you turned on the vault lock. It has three kinds of tables:
+It's a normal SQLite file, so you can open it with any SQLite tool, unless you [locked FitVault](security.md). It has three kinds of tables:
 
 - **Raw answers** (`raw_payload`): every answer from Garmin, exactly as it came.
 - **Clean tables**: `daily_summary`, `sleep`, `sleep_stage`, `hrv`, `weight`, `activity`, `steps_interval` and others.

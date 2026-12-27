@@ -30,11 +30,11 @@ On Backblaze B2, set the bucket's lifecycle to "Keep only the last version". Oth
 
 ## Encryption
 
-Turn it on in Settings > Backups. You choose a passphrase and get 12 recovery words, and either one opens your backups. Everything is encrypted on your Mac first, so the place never sees readable data.
+Backups use the same password as FitVault. Set it in Settings > [Security](security.md), and you get 12 recovery words. Everything is encrypted on your Mac first, so the place never sees readable data.
 
-**Keep the words somewhere other than your Mac.** Without them or the passphrase, nobody can open the backups.
+Your password or the words open the backups. If you chose a PIN, only the words do.
 
-This covers backups only. To encrypt the data on your Mac too, [lock your vault](ai-apps.md#lock-your-vault). It uses the same words and passphrase, and then every new backup is encrypted. FileVault is still a good idea, because it protects everything else on your Mac.
+**Keep the words somewhere other than your Mac.** Without them or the password, nobody can open the backups.
 
 ## Restoring
 

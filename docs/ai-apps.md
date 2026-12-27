@@ -84,44 +84,7 @@ Good to know:
 - Long texts are shortened in the question. For a training plan or meal plan you see the days and titles.
 - The app's name comes from the app itself. FitVault also shows which Mac app it runs in.
 
-This stops the FitVault tools, not every way to your files. An AI app that can run commands on your Mac, like Claude Code or Codex, could still open FitVault's files or use the `fitvault` command without a question. To stop that too, lock your vault.
-
-## Lock your vault
-
-The lock encrypts your data, your Garmin key and your backup passwords on this Mac. After that, only the FitVault app can open them, and only after Touch ID or your Mac password.
-
-It's off by default. Turn it on in Settings > AI apps > **Lock**. If you don't have a passphrase and recovery words for your backups yet, you set them up first. They open the vault too, in case this Mac breaks.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/lock-dark.png">
-  <img src="images/lock-light.png" width="500" alt="What changes when you lock your vault">
-</picture>
-
-With the lock on:
-
-- You unlock FitVault once each time it starts. Until then, it doesn't sync or answer AI apps.
-- FitVault always asks before AI apps read or change data.
-- The `fitvault` command goes through the app, and exports need your **Allow**. See [what still works](command-line.md#with-the-vault-lock-on).
-- Backups are always encrypted.
-- Other SQLite tools can't open the database. [Export](data.md#exports) a copy instead.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/lock-menu-dark.png">
-  <img src="images/lock-menu-light.png" width="340" alt="The FitVault menu while the vault is locked">
-</picture>
-
-An AI app that can control your mouse could click **Allow** by itself. If you use one, turn on **Use Touch ID to allow**.
-
-What the lock can't do:
-
-- **Take things back.** What an app already read stays in its conversation, and your exports stay readable.
-- **Remove every old copy.** FitVault shows the readable backups and key file it finds. Time Machine may still have older ones.
-- **Stop a fake question.** Another program could ask for Touch ID and pretend to be FitVault. Say no when you didn't expect it.
-- **Protect your files from being deleted.** Keep a backup somewhere else.
-
-Restart your AI apps after you turn it on, because an app that was already connected may still have the old file open.
-
-The lock needs a Mac with Apple silicon or a T2 chip.
+This stops the FitVault tools, not every way to your files. An AI app that can run commands on your Mac, like Claude Code or Codex, could still open FitVault's files or use the `fitvault` command without a question. To stop that too, [lock FitVault](security.md) with a password or PIN.
 
 ## Privacy
 

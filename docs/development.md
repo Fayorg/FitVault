@@ -9,7 +9,7 @@ swift test
 
 The tests only use made-up data.
 
-The database can be encrypted for the [vault lock](ai-apps.md#lock-your-vault), so FitVault uses [SQLCipher](https://www.zetetic.net/sqlcipher/) instead of the SQLite in macOS. [GRDB](https://github.com/groue/GRDB.swift) needs a small change in its `Package.swift` for that, which is in [a fork](https://github.com/Fayorg/GRDB.swift). To update GRDB, put that one commit on top of the new release and tag it like `7.12.1-sqlcipher`.
+The database can be encrypted for the [lock](security.md), so FitVault uses [SQLCipher](https://www.zetetic.net/sqlcipher/) instead of the SQLite in macOS. [GRDB](https://github.com/groue/GRDB.swift) needs a small change in its `Package.swift` for that, which is in [a fork](https://github.com/Fayorg/GRDB.swift). To update GRDB, put that one commit on top of the new release and tag it like `7.12.1-sqlcipher`.
 
 The app is an Xcode project made with [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 

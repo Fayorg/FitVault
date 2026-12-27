@@ -10,7 +10,7 @@ Install the `fitvault` command in Settings > General. It uses the same data as t
 | `fitvault export --format csv` | Export your data, see [formats](data.md#exports) |
 | `fitvault backup` | Back up to every place now |
 | `fitvault backup add` | Add a [backup place](backups.md), also `places`, `list`, `test` and `remove` |
-| `fitvault backup encryption on` | Turn on encryption |
+| `fitvault backup encryption on` | Set a password for your backups, also `change-password` and `recovery-words` |
 | `fitvault backup save-copy <file>` | Save everything in one file |
 | `fitvault restore` | Restore the newest backup, or a file. `--undo` goes back |
 | `fitvault ai` | Connect [AI apps](ai-apps.md) |
@@ -28,9 +28,9 @@ FitVault looks for the Garmin key in this order:
 3. the Keychain (`fitvault key set`)
 4. `~/.config/garmin/connect-personal-api-key`
 
-## With the vault lock on
+## With the lock on
 
-When your [vault is locked](ai-apps.md#lock-your-vault), only the FitVault app can open your data. The command asks the app, which opens by itself if it isn't running.
+When FitVault has a [lock](security.md), only the FitVault app can open your data. The command asks the app, which opens by itself if it isn't running.
 
 | Command | With the lock |
 | --- | --- |
