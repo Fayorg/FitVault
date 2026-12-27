@@ -1,5 +1,5 @@
 {
-  "originHash" : "a77e8cc530941acbe8686c1a81643c6be7f0147347ecc94e76f366cd1c866e9e",
+  "originHash" : "806342c1ced4f66538ea7ff3f377efe3441b4c1127151da3f1489f1f09774251",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -13,10 +13,10 @@
     {
       "identity" : "grdb.swift",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Fayorg/GRDB.swift.git",
+      "location" : "https://github.com/sqlcipher/GRDB.swift.git",
       "state" : {
-        "revision" : "c93be32ceab1a302658711aca4ff69e0fa748b00",
-        "version" : "7.12.1-sqlcipher"
+        "revision" : "c609cb3b7e1cfe2959cd05852186975725f10339",
+        "version" : "7.12.1"
       }
     },
     {
