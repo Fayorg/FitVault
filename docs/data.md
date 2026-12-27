@@ -11,7 +11,7 @@ Everything is in `~/Library/Application Support/FitVault`:
 | `before-upgrade/` | A copy of the database from before each of the last 3 upgrades |
 | `settings.json` | Your settings |
 
-Your Garmin key and passwords are in the Keychain, not in this folder. With the [vault lock](ai-apps.md#lock-your-vault) on, they are in this folder instead, and everything here is encrypted except your exports and any older readable backups.
+Your Garmin key and passwords are in the Keychain, not in this folder. With the [vault lock](ai-apps.md#lock-your-vault) on, they are in this folder instead, and your data here is encrypted, except your exports and any older readable backups.
 
 To use another folder, set `FITVAULT_HOME` or pass `--home` to the `fitvault` command.
 
