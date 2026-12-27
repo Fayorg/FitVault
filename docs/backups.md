@@ -34,7 +34,7 @@ Turn it on in Settings > Backups. You choose a passphrase and get 12 recovery wo
 
 **Keep the words somewhere other than your Mac.** Without them or the passphrase, nobody can open the backups.
 
-The data on your Mac itself is not encrypted by FitVault. Use FileVault for that.
+This covers backups only. To encrypt the data on your Mac too, [lock your vault](ai-apps.md#lock-your-vault). It uses the same words and passphrase, and then every new backup is encrypted. FileVault is still a good idea, because it protects everything else on your Mac.
 
 ## Restoring
 

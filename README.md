@@ -47,11 +47,11 @@ Then ask it something like:
 - Is my resting heart rate going down?
 - Look at my last run and plan my training for next week.
 
-What the AI reads goes to its provider, like anything else you type. GPS positions are left out unless you turn them on. FitVault [asks you first](docs/ai-apps.md#ask-before-reading-or-changing) when an app wants to read or change something.
+What the AI reads goes to its provider, like anything else you type. GPS positions are left out unless you turn them on. FitVault [asks you first](docs/ai-apps.md#ask-before-reading-or-changing) when an app wants to read or change something. You can also [lock your vault](docs/ai-apps.md#lock-your-vault), so apps that run commands can't go around that question.
 
 ## Documentation
 
-- [AI apps](docs/ai-apps.md): supported apps and what they can read and write
+- [AI apps](docs/ai-apps.md): supported apps, what they can read and write, and the vault lock
 - [Backups](docs/backups.md): places, encryption and restoring
 - [Live watch data](docs/watch.md): heart rate and more over Bluetooth
 - [Connect web](docs/connect-web.md): 15-minute steps and sleep stages (optional, unofficial)

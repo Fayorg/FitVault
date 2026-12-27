@@ -27,3 +27,16 @@ FitVault looks for the Garmin key in this order:
 2. the `GARMIN_PERSONAL_API_KEY` environment variable
 3. the Keychain (`fitvault key set`)
 4. `~/.config/garmin/connect-personal-api-key`
+
+## With the vault lock on
+
+When your [vault is locked](ai-apps.md#lock-your-vault), only the FitVault app can open your data. The command asks the app, which opens by itself if it isn't running.
+
+| Command | With the lock |
+| --- | --- |
+| `status`, `sync`, `backup`, `backup list`, `backup places` | Work as before |
+| `export`, `fit` | Work after you click **Allow** in FitVault |
+| `ai`, `db path` | Work as before |
+| Everything else, like `key`, `restore`, `setup` and `connect` | Only in the app |
+
+If FitVault still has to be unlocked, the command waits up to 10 minutes for you.
