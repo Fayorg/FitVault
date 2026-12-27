@@ -38,6 +38,11 @@ struct FeedbackSection: View {
                     }
                 }
             }
+            SettingsRow(title: "FitVault on GitHub", detail: "The source code and every version. FitVault is free and open source.") {
+                IconTile(symbol: "chevron.left.forwardslash.chevron.right", color: .gray, size: 28)
+            } control: {
+                Link("Open GitHub", destination: AppLinks.repository)
+            }
         }
     }
 }

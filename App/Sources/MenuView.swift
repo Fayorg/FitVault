@@ -33,6 +33,7 @@ struct MenuView: View {
     @Environment(Feedback.self) private var feedback
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var now = Date()
     @State private var showsDetails = false
@@ -189,6 +190,10 @@ struct MenuView: View {
                 Button("Send Feedback…") {
                     open(window: Feedback.windowID)
                 }
+            }
+            Button("FitVault on GitHub") {
+                dismiss()
+                openURL(AppLinks.repository)
             }
             Divider()
             Button("Quit FitVault") {
