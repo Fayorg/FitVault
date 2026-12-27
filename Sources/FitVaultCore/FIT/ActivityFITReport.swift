@@ -201,6 +201,9 @@ struct ReportBuilder {
         if hiddenLocation {
             notes.append("GPS positions are left out: sharing GPS locations with AI apps is off in FitVault Settings.")
         }
+        if !options.includeLocation, loaded.activity.name != nil {
+            notes.append("The activity's name is left out together with GPS positions, because it often contains the place.")
+        }
         for issue in file.issues {
             notes.append("File problem: \(issue)")
         }
@@ -214,7 +217,9 @@ struct ReportBuilder {
 
     func activitySection() -> JSONValue {
         var object: [String: JSONValue] = ["id": .number(Double(loaded.activity.id))]
-        object["name"] = loaded.activity.name.map { .string($0) }
+        if options.includeLocation {
+            object["name"] = loaded.activity.name.map { .string($0) }
+        }
         object["type"] = loaded.activity.typeKey.map { .string($0) }
         object["date"] = loaded.activity.date.map { .string($0) }
         object["start_local"] = start.map { .string(local($0)) } ?? loaded.activity.startLocal.map { .string($0) }

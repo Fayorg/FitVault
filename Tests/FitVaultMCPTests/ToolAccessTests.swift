@@ -296,18 +296,22 @@ struct ToolAccessTests {
         #expect(opened(.allow, .read([DataNeed(.everything, .any)])) == [true, true, true, true, true])
     }
 
-    @Test("Sharing GPS positions is part of the question about an activity")
+    @Test("Sharing names and GPS positions is part of the question about activities")
     func location() async throws {
         let hidden = try await harness().tools.access(to: "read_activity", arguments: ["id": 1])
         let harness = try Harness(settings: Settings(shareLocationWithAI: true))
         try await harness.seed()
-        for (sql, ending) in [("SELECT body FROM raw_activity_details", "GPS positions are included if there are any."), ("SELECT body FROM raw_heart_rate", "during the day.")] {
+        for (sql, ending) in [("SELECT body FROM raw_activity_details", "and GPS positions if there are any."), ("SELECT body FROM raw_heart_rate", "during the day.")] {
             #expect(try await harness.tools.access(to: "run_sql", arguments: ["sql": .string(sql)]).flatMap(AccessText(today: day("2026-12-16")).includes)?.hasSuffix(ending) == true)
         }
         let shown = try await harness.tools.access(to: "read_activity", arguments: ["id": 1])
         let text = AccessText(today: day("2026-12-16"))
-        #expect(hidden.flatMap(text.includes)?.hasSuffix("GPS positions are left out.") == true)
-        #expect(shown.flatMap(text.includes)?.hasSuffix("GPS positions are included if there are any.") == true)
+        #expect(hidden.flatMap(text.includes)?.hasSuffix("Names and GPS positions are left out.") == true)
+        #expect(shown.flatMap(text.includes)?.hasSuffix("Names are included, and GPS positions if there are any.") == true)
+        for (tool, arguments) in [("list_activities", [:]), ("request_access", ["data": [["kind": "activities"]]]), ("run_sql", ["sql": "SELECT name FROM activity"])] as [(String, [String: Value])] {
+            #expect(try await harness.tools.access(to: tool, arguments: arguments).flatMap(text.includes)?.contains("Names are included") == true, "\(tool)")
+            #expect(try await self.harness().tools.access(to: tool, arguments: arguments).flatMap(text.includes)?.contains("Names are left out") == true, "\(tool)")
+        }
         #expect(headline(hidden) == headline(shown))
         var book = ApprovalBook()
         let now = Date()

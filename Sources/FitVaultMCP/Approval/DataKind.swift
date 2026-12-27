@@ -50,7 +50,7 @@ public enum DataKind: String, Codable, Sendable, Hashable, CaseIterable {
         case .womensHealth: return "What Garmin stores about your cycle."
         case .steps: return "Steps, distance, floors, active minutes and calories burned, per day and during the day."
         case .weight: return "Weight, body fat, muscle mass and your weight goals in Garmin."
-        case .activities: return "Only a preview of each activity: name, type, time, distance, calories, average heart rate and training load. FitVault asks again before it shows the details of one."
+        case .activities: return "Only a preview of each activity: type, time, distance, calories, average heart rate and training load."
         case .activityDetails: return "Everything your watch recorded, such as laps, heart rate and sets."
         case .strengthSets: return "Exercises, sets, reps and weights, from your watch and the ones you logged yourself."
         case .food: return "Meals, calories, protein, carbs, fat and water."
@@ -72,6 +72,10 @@ public enum DataKind: String, Codable, Sendable, Hashable, CaseIterable {
 
     var isDated: Bool {
         self != .goals && self != .profile
+    }
+
+    var namesPlaces: Bool {
+        self == .activities || self == .activityDetails || self == .everything
     }
 
     var isPlan: Bool {

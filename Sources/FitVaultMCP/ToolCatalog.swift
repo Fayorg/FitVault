@@ -93,7 +93,7 @@ enum ToolCatalog {
         Tool(
             name: "list_activities",
             title: "List activities",
-            description: "A preview of the recorded activities, newest first: id, name, type, time, distance, calories, average heart rate and training load. Allowing the list doesn't allow read_activity. Default: the last 30 days, 50 activities.",
+            description: "A preview of the recorded activities, newest first: id, type, time, distance, calories, average heart rate and training load. Allowing the list doesn't allow read_activity. Default: the last 30 days, 50 activities.",
             inputSchema: Schema.object([
                 "from": from,
                 "to": to,
@@ -105,7 +105,7 @@ enum ToolCatalog {
         Tool(
             name: "read_activity",
             title: "One activity",
-            description: "All details of one activity. The user is asked for each activity, so read only the ones you need. Garmin's summary and sets (with edits made in Garmin Connect), the workout, sets the user logged, and under recorded what the watch saved in its FIT file. For the time series, add records or set max_points, from_s, to_s or fields. GPS positions are left out unless the user shares locations in FitVault Settings.",
+            description: "All details of one activity. The user is asked for each activity, so read only the ones you need. Garmin's summary and sets (with edits made in Garmin Connect), the workout, sets the user logged, and under recorded what the watch saved in its FIT file. For the time series, add records or set max_points, from_s, to_s or fields. Names and GPS positions are left out unless the user shares locations in FitVault Settings.",
             inputSchema: Schema.object([
                 "id": Schema.integer("Activity id, from list_activities"),
                 "sections": Schema.list(of: Schema.choice(fitSections, "Section"), "Parts of the file to return (default summary, laps, sets)"),

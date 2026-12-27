@@ -39,7 +39,16 @@ struct QueryCopy: Sendable {
 
     func needs(showsLocation: Bool) -> [DataNeed] {
         QueryTables.kinds(of: readings).map { kind in
-            DataNeed(kind, kind.isDated ? .days(range.first, range.last) : .undated, showsLocation: showsLocation && kind == .activityDetails)
+            DataNeed(kind, kind.isDated ? .days(range) : .undated, showsLocation: showsLocation && (kind == .activityDetails || readsNames))
+        }
+    }
+
+    private var readsNames: Bool {
+        readings.contains { reading in
+            guard let names = LocationPrivacy.columns[reading.table] else {
+                return false
+            }
+            return reading.columns.map { !$0.isDisjoint(with: names) } ?? true
         }
     }
 
@@ -60,18 +69,18 @@ struct QueryCopy: Sendable {
         }
         let read = table.columnNames.filter { reading.columns?.contains($0) ?? true }
         let columns = read.isEmpty ? table.columnNames : read
-        let list = columns.joined(separator: ", ")
-        let insert = try db.makeStatement(sql: "INSERT INTO \(table.name) (\(list)) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))")
+        let places = showsLocation ? [] : LocationPrivacy.columns[table.name] ?? []
+        let insert = try db.makeStatement(sql: "INSERT INTO \(table.name) (\(columns.joined(separator: ", "))) VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))")
         let rows = try Row.fetchCursor(
             vault,
-            sql: "SELECT \(list) FROM \(table.source)" + (table.filter.map { " WHERE \($0)" } ?? ""),
+            sql: "SELECT \(columns.map { places.contains($0) ? "NULL" : $0 }.joined(separator: ", ")) FROM \(table.source)" + (table.filter.map { " WHERE \($0)" } ?? ""),
             arguments: ["from": range.from, "to": range.to, "today": today.description]
         )
         let body = showsLocation ? nil : columns.firstIndex(of: "body")
         while let row = try rows.next() {
             var values = Array(row.databaseValues)
             if let body, let text = String.fromDatabaseValue(values[body]) {
-                values[body] = LocationPrivacy.withoutCoordinates(text).databaseValue
+                values[body] = LocationPrivacy.withoutPlaces(text).databaseValue
             }
             try insert.execute(arguments: StatementArguments(values))
         }

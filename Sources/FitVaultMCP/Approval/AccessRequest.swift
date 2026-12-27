@@ -36,7 +36,7 @@ public struct DataNeed: Sendable, Hashable {
     init(_ kind: DataKind, _ period: DataPeriod, showsLocation: Bool = false) {
         self.kind = kind
         self.period = period
-        self.showsLocation = showsLocation
+        self.showsLocation = showsLocation && kind.namesPlaces
     }
 
     var activity: OneActivity? {
@@ -177,10 +177,15 @@ public struct AccessText: Sendable {
         guard case .read(let needs, _, _, nil) = request, let kind = needs.first?.kind, needs.allSatisfy({ $0.kind == kind }) else {
             return nil
         }
-        guard kind == .activityDetails, let includes = kind.includes else {
+        let showsLocation = needs.contains(where: \.showsLocation)
+        switch kind {
+        case .activities:
+            return kind.includes.map { "\($0) \(showsLocation ? "Names are included, often with the place." : "Names are left out.") FitVault asks again before it shows the details of one." }
+        case .activityDetails:
+            return kind.includes.map { "\($0) \(showsLocation ? "Names are included, and GPS positions if there are any." : "Names and GPS positions are left out.")" }
+        default:
             return kind.includes
         }
-        return "\(includes) \(needs.contains(where: \.showsLocation) ? "GPS positions are included if there are any." : "GPS positions are left out.")"
     }
 
     public func lines(_ request: AccessRequest) -> [Line] {
@@ -200,7 +205,8 @@ public struct AccessText: Sendable {
                     return Line(text: "“\(activity.name)”", detail: period(need))
                 }
                 let title = need.activity.map { "All details of “\($0.name)”" } ?? need.kind.title
-                return Line(text: title + (need.showsLocation ? " with GPS positions" : ""), detail: period(need))
+                let places = need.kind == .activities ? " with names" : " with GPS positions"
+                return Line(text: title + (need.showsLocation ? places : ""), detail: period(need))
             }
         }
     }

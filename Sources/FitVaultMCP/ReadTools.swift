@@ -220,9 +220,10 @@ extension VaultTools {
         let range = try range(of: "list_activities", arguments)
         let limit = try limit(arguments, default: 50, max: 500)
         let type = arguments.string("type").map { "%\($0)%" }
+        let name = settings().shareLocationWithAI ? "name, " : ""
         return try await reader.read { db in
             try Output.table(db, """
-                SELECT id, date, start_local, type_key, name, ROUND(duration_s / 60.0, 1) AS duration_min,
+                SELECT id, date, start_local, type_key, \(name)ROUND(duration_s / 60.0, 1) AS duration_min,
                     ROUND(distance_m / 1000.0, 2) AS distance_km, kcal, avg_hr, max_hr, aerobic_te, anaerobic_te,
                     training_load, total_sets, total_reps
                 FROM activity
@@ -328,6 +329,7 @@ extension VaultTools {
         "units": "kg, kcal, meters, seconds, ms for HRV; _h and _min columns are hours and minutes. Dates are local YYYY-MM-DD.",
         "data": "What the user is asked for when a query reads the table. In tables with several kinds, columns are grouped by kind: name only the ones you need. * and COUNT(*) ask for all of them.",
         "raw_tables": "Garmin's original JSON, one row per day in body. Use json_extract and json_each. Prefer the other tables, which hold the common fields. raw_activity_details and raw_activity_workouts have one row per activity.",
+        "places": "activity.name is empty, and Garmin's JSON has no activity names, places or coordinates, unless the user shares GPS locations in FitVault Settings.",
         "coaching_tables": "goal, training_plan, meal_plan, grocery_list, note, meal_log and strength_log are written through the tools.",
         "summaries": "v_weight_daily: last weigh-in per day with a 7-day average. v_nutrition_daily: meal_log plus Garmin food logs per day. v_week: whole Monday-to-Sunday weeks, so the period starts on a Monday. All are calculated before the period is cut out.",
         "sleep_stage": "Sleep stage timeline from Garmin Connect web (unofficial, only filled when the user turned it on): one row per stretch of deep, light, rem or awake, in order, with GMT and local start and end and duration_s. date is the night's date (the morning it ended) and joins sleep.date; per-stage sums match sleep.deep_s, light_s, rem_s and awake_s. raw_sleep_stages has the full Garmin answer, with heart rate, stress, Body Battery, HRV, respiration and movement during the night. Garmin archives nights after a few months, and FitVault restores them over time.",

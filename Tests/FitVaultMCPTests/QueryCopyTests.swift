@@ -131,7 +131,7 @@ struct QueryCopyTests {
     func kinds(sql: String, expected: [DataKind]) throws {
         let needs = try QueryCopy(sql: sql, range: Self.december).needs(showsLocation: true)
         #expect(needs.map(\.kind) == expected)
-        #expect(needs.allSatisfy { $0.showsLocation == ($0.kind == .activityDetails) })
+        #expect(needs.allSatisfy { $0.showsLocation == ($0.kind == .activityDetails || ($0.kind == .activities && sql.contains("* FROM exercise_set JOIN activity"))) })
     }
 
     @Test("Everything else doesn't exist for a query, and the answer says where to look", arguments: [

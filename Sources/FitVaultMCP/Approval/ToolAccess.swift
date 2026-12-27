@@ -50,7 +50,7 @@ extension VaultTools {
             guard let kind = Self.kinds[name] else {
                 throw Self.unknown(name)
             }
-            return .read([kind.isDated ? DataNeed(kind, try range(of: name, arguments)) : DataNeed(kind, .undated)])
+            return .read([DataNeed(kind, kind.isDated ? .days(try range(of: name, arguments)) : .undated, showsLocation: settings().shareLocationWithAI)])
         }
     }
 
@@ -81,7 +81,7 @@ extension VaultTools {
             guard let kind = item.string("kind").flatMap(DataKind.init), kind != .everything else {
                 throw ToolError("'kind' can be \(ToolCatalog.requestable.joined(separator: ", ")).")
             }
-            let need = DataNeed(kind, kind.isDated ? try requestedDays(kind, item) : .undated)
+            let need = DataNeed(kind, kind.isDated ? try requestedDays(kind, item) : .undated, showsLocation: settings().shareLocationWithAI)
             if !needs.contains(where: { $0.covers(need) }) {
                 needs.removeAll { need.covers($0) }
                 needs.append(need)
@@ -96,7 +96,7 @@ extension VaultTools {
         case .mealPlan: try range(of: "read_meal_plan", arguments)
         default: try period(arguments, defaultDays: 7, maxDays: 3660)
         }
-        return .days(range.first, range.last)
+        return .days(range)
     }
 
     func access(to command: AppCommand) async throws -> AccessRequest? {
@@ -264,7 +264,13 @@ extension VaultTools {
 
 extension DataNeed {
     init(_ kind: DataKind, _ range: DayRange) {
-        self.init(kind, .days(range.first, range.last))
+        self.init(kind, .days(range))
+    }
+}
+
+extension DataPeriod {
+    static func days(_ range: DayRange) -> DataPeriod {
+        .days(range.first, range.last)
     }
 }
 
