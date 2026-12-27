@@ -122,6 +122,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.mcp
         SKIP_INSTALL: YES
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        PACKAGE_SKIP_AUTO_EMBEDDING_DYNAMIC_BINARY_FRAMEWORKS: YES
     dependencies:
       - package: FitVault
         product: FitVaultCore
@@ -139,6 +140,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.cli
         SKIP_INSTALL: YES
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        PACKAGE_SKIP_AUTO_EMBEDDING_DYNAMIC_BINARY_FRAMEWORKS: YES
     dependencies:
       - package: FitVault
         product: FitVaultCore
