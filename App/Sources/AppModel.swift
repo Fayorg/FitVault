@@ -86,7 +86,7 @@ final class AppModel {
         return lastSyncAt.addingTimeInterval(TimeInterval(settings.syncIntervalHours) * 3600)
     }
 
-    var menuBarSymbol: String {
+    var menuBarSymbol: String? {
         if ai.isAsking {
             return "hand.raised.fill"
         }
@@ -96,7 +96,7 @@ final class AppModel {
         if lastError != nil || !backupNotices.isEmpty {
             return "exclamationmark.triangle"
         }
-        return "heart.text.square"
+        return nil
     }
 
     var mcpExecutablePath: String? {

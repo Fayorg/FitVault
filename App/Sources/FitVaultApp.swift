@@ -108,9 +108,16 @@ struct MenuBarLabel: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.watch.heartRate.map { "Heart rate \($0) beats per minute" } ?? "Heart rate unavailable")
         } else {
-            Image(systemName: model.menuBarSymbol)
+            icon
                 .accessibilityLabel(model.ai.isAsking ? "FitVault, an AI app is waiting for your answer" : "FitVault")
         }
+    }
+
+    var icon: Image {
+        guard let symbol = model.menuBarSymbol else {
+            return Image("MenuBarIcon")
+        }
+        return Image(systemName: symbol)
     }
 }
 

@@ -38,10 +38,12 @@ targets:
     platform: macOS
     sources:
       - path: Sources
+      - path: Resources
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: FitVault
+        CFBundleIconFile: FitVault
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
