@@ -53,16 +53,23 @@ extension AppModel {
         await ai.findAppsToRestart(settings)
     }
 
-    func readableBackupPlaces() async -> [BackupPlace] {
+    func readableBackupPlaces() async -> (readable: [BackupPlace], unchecked: [BackupPlace]) {
         guard let database else {
-            return []
+            return ([], [])
         }
         let runner = BackupRunner(vault: vault, database: database)
-        var places: [BackupPlace] = []
-        for place in settings.backupPlaces where (try? await runner.hasReadableBackups(in: place)) == true {
-            places.append(place)
+        var readable: [BackupPlace] = []
+        var unchecked: [BackupPlace] = []
+        for place in settings.backupPlaces {
+            do {
+                if try await runner.hasReadableBackups(in: place) {
+                    readable.append(place)
+                }
+            } catch {
+                unchecked.append(place)
+            }
         }
-        return places
+        return (readable, unchecked)
     }
 
     func confirmAllow(_ question: ApprovalQuestion) async -> Bool {

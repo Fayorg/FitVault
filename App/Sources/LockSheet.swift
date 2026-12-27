@@ -61,7 +61,7 @@ struct LockSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             SheetTitle(title: "Lock your vault", text: "FitVault encrypts your data on this Mac. Other programs, like an AI app that runs commands, can't read it anymore.")
             VStack(alignment: .leading, spacing: 12) {
-                ExplanationRow(symbol: "touchid", title: "You unlock it once each time FitVault starts", text: "With Touch ID, your Apple Watch or your password. Until then, FitVault doesn't sync or answer AI apps.")
+                ExplanationRow(symbol: "touchid", title: "You unlock it once each time FitVault starts", text: "With Touch ID or your Mac password. Until then, FitVault doesn't sync or answer AI apps.")
                 ExplanationRow(symbol: "terminal", title: "The fitvault command goes through the app", text: "Exports need your Allow. Your Garmin key, restores and backup places can only be changed in the app.")
                 ExplanationRow(symbol: "key", title: "Your recovery words open it too", text: "Keep them safe. Without them or your passphrase, nobody can open your vault if this Mac breaks.")
                 ExplanationRow(symbol: "eye", title: "Some things stay readable", text: "Your exports, copies that Time Machine already made, and what AI apps already read.")
@@ -130,6 +130,7 @@ struct LockSheet: View {
                 }
             }
             .formStyle(.grouped)
+            .frame(maxHeight: 600)
             .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()

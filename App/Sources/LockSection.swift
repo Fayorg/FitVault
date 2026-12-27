@@ -128,12 +128,23 @@ struct ReadableCopiesRows: View {
     @Environment(AppModel.self) private var model
     @State private var copies = ReadableCopies()
     @State private var places: [BackupPlace] = []
+    @State private var uncheckedPlaces: [BackupPlace] = []
+    @State private var searching = true
     @State private var confirmsDelete = false
     @State private var keyFileIsDifferent = false
     @State private var message: String?
 
     var body: some View {
         Group {
+            SettingsRow(title: "Readable copies", detail: summary) {
+                if searching {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .task {
+                await find()
+            }
             if let file = copies.garminKeyFile {
                 row("Your Garmin key is also in a file", AppLocation.display(file)) {
                     Button("Delete…") {
@@ -151,7 +162,7 @@ struct ReadableCopiesRows: View {
                 }
             }
             ForEach(places) { place in
-                row("Readable backups in \(place.name)", detail(place)) {
+                row(place.id == BackupPlace.thisMacID ? "Readable backups on this Mac" : "Readable backups in \(place.name)", detail(place)) {
                     Button("Encrypt") {
                         Task {
                             await model.encryptReadableBackups(in: place)
@@ -179,9 +190,14 @@ struct ReadableCopiesRows: View {
                 SettingsNote(message, style: Color.statusWarning)
             }
         }
-        .task {
-            await find()
+    }
+
+    var summary: String {
+        if searching {
+            return "Looking for copies that aren't encrypted…"
         }
+        let found = copies.isEmpty && places.isEmpty ? "FitVault found no copies that other programs can read." : "Other programs can still read these."
+        return uncheckedPlaces.isEmpty ? found : "\(found) It couldn't check \(uncheckedPlaces.map(\.name).formatted(.list(type: .and)))."
     }
 
     func row(_ title: String, _ detail: String, @ViewBuilder control: () -> some View) -> some View {
@@ -205,7 +221,8 @@ struct ReadableCopiesRows: View {
             let key = try? await FileAPIKeyProvider(url: file).apiKey()
             keyFileIsDifferent = key != (try? model.vault.apiKey())
         }
-        places = await model.readableBackupPlaces()
+        (places, uncheckedPlaces) = await model.readableBackupPlaces()
+        searching = false
     }
 
     func delete(_ file: URL) {
