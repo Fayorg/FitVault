@@ -17,7 +17,32 @@ struct GeneralSettings: View {
             }
             UpdateSection()
             CommandLineToolSection()
+            FeedbackSection()
             UninstallSection()
+        }
+    }
+}
+
+struct FeedbackSection: View {
+    @Environment(Feedback.self) private var feedback
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Section {
+            if feedback.portal != nil {
+                SettingsRow(title: "Feedback", detail: "Suggest something, report a problem or vote on other ideas.") {
+                    IconTile(symbol: "bubble.left.and.text.bubble.right.fill", color: .blue, size: 28)
+                } control: {
+                    Button("Open…") {
+                        openWindow(id: Feedback.windowID)
+                    }
+                }
+            }
+            SettingsRow(title: "FitVault on GitHub", detail: "The source code and every version. FitVault is free and open source.") {
+                IconTile(symbol: "chevron.left.forwardslash.chevron.right", color: .gray, size: 28)
+            } control: {
+                Link("Open GitHub", destination: AppLinks.repository)
+            }
         }
     }
 }

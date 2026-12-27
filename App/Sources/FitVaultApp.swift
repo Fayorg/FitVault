@@ -16,12 +16,14 @@ struct FitVaultApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
     @State private var updater = Updater()
+    @State private var feedback = Feedback()
 
     var body: some Scene {
         MenuBarExtra {
             MenuView()
                 .environment(model)
                 .environment(updater)
+                .environment(feedback)
         } label: {
             MenuBarLabel()
                 .environment(model)
@@ -50,10 +52,19 @@ struct FitVaultApp: App {
         }
         .windowResizability(.contentSize)
 
+        Window("Feedback", id: Feedback.windowID) {
+            FeedbackView()
+                .environment(feedback)
+        }
+        .defaultSize(width: 480, height: 720)
+        .windowResizability(.contentMinSize)
+        .handlesExternalEvents(matching: [])
+
         Settings {
             SettingsView()
                 .environment(model)
                 .environment(updater)
+                .environment(feedback)
         }
     }
 }

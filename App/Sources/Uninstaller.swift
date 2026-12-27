@@ -12,6 +12,7 @@ enum Uninstaller {
         steps += await disconnectAIApps(model: model)
         steps += removeLinkedTools()
         if removingData {
+            await Feedback.removeWebData()
             steps += removeData(model: model)
         }
         steps += trashApp()
