@@ -283,9 +283,26 @@ public struct Settings: Codable, Sendable, Hashable {
     }
 
     public func save(to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encoded().write(to: url, options: .atomic)
+    }
+
+    static let sealedName = "settings"
+
+    func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(self).write(to: url, options: .atomic)
+        return try encoder.encode(self)
+    }
+
+    static func load(sealed url: URL, key: VaultKey) throws -> Settings {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return Settings()
+        }
+        return try JSONDecoder().decode(Settings.self, from: Sealed.read(url, name: sealedName, key: key))
+    }
+
+    func save(sealed url: URL, key: VaultKey) throws {
+        try Sealed.write(encoded(), to: url, name: Self.sealedName, key: key)
     }
 }

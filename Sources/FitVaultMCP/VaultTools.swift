@@ -10,7 +10,7 @@ public struct VaultTools: Sendable {
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
     let sqlTimeout: TimeInterval
-    let activities: URL?
+    let activities: ActivityFiles?
     let settings: @Sendable () -> Settings
     let locationSharing: LocationSharing
 
@@ -19,7 +19,7 @@ public struct VaultTools: Sendable {
         writer: any DatabaseWriter,
         timeZone: TimeZone = .current,
         sqlTimeout: TimeInterval = 5,
-        activities: URL? = nil,
+        activities: ActivityFiles? = nil,
         locationSharing: LocationSharing = LocationSharing(),
         settings: @escaping @Sendable () -> Settings = { Settings() },
         clock: @escaping @Sendable () -> Date = { Date() }
@@ -43,7 +43,7 @@ public struct VaultTools: Sendable {
         return VaultTools(
             reader: reader,
             writer: database.writer,
-            activities: vault.paths.activities,
+            activities: vault.activityFiles,
             locationSharing: sharing,
             settings: { (try? vault.loadSettings()) ?? Settings() }
         )

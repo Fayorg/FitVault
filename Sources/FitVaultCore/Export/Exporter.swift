@@ -62,12 +62,14 @@ public struct ExportResult: Sendable {
 public struct Exporter: Sendable {
     public let database: AppDatabase
     public let paths: Paths
+    let files: ActivityFiles
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
 
-    public init(database: AppDatabase, paths: Paths, timeZone: TimeZone = .current, clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(database: AppDatabase, paths: Paths, files: ActivityFiles? = nil, timeZone: TimeZone = .current, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.database = database
         self.paths = paths
+        self.files = files ?? ActivityFiles(folder: paths.activities)
         self.timeZone = timeZone
         self.clock = clock
     }
@@ -289,29 +291,28 @@ public struct Exporter: Sendable {
 
     func exportSQLite(to url: URL) async throws -> Int {
         try? FileManager.default.removeItem(at: url)
-        try await database.writer.vacuum(into: url.path)
+        try await database.writer.writeCopy(to: url, key: nil)
         return 1
     }
 
     func exportFIT(_ range: DateRange, to url: URL) async throws -> Int {
         let directory = try Archive.temporaryDirectory(named: url.deletingPathExtension().lastPathComponent)
         defer { Archive.cleanUp(directory) }
-        let files = try await database.writer.read { db in
+        let stored = try await database.writer.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT f.activity_id, f.path, a.date, a.type_key FROM activity_file f JOIN activity a ON a.id = f.activity_id
+                SELECT f.activity_id, a.date, a.type_key FROM activity_file f JOIN activity a ON a.id = f.activity_id
                 WHERE a.date BETWEEN :from AND :to ORDER BY a.start_local
-                """, arguments: range.arguments).map { row -> (Int, String, String, String) in
-                (row["activity_id"], row["path"], row["date"] ?? "unknown", row["type_key"] ?? "activity")
+                """, arguments: range.arguments).map { row -> (Int, String, String) in
+                (row["activity_id"], row["date"] ?? "unknown", row["type_key"] ?? "activity")
             }
         }
         var count = 0
-        for (id, path, date, type) in files {
-            let source = paths.activities.appendingPathComponent(path)
-            guard FileManager.default.fileExists(atPath: source.path) else {
+        for (id, date, type) in stored {
+            guard FileManager.default.fileExists(atPath: self.files.url(id).path) else {
                 continue
             }
             let name = "\(date)_\(Self.safeName(type))_\(id).zip"
-            try FileManager.default.copyItem(at: source, to: directory.appendingPathComponent(name))
+            try self.files.read(id).write(to: directory.appendingPathComponent(name))
             count += 1
         }
         try Archive.zip(directory: directory, to: url)

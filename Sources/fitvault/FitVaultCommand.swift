@@ -28,7 +28,7 @@ struct VaultOptions: ParsableArguments {
     }
 
     var keyResolver: APIKeyResolver {
-        APIKeyResolver(explicitFile: keyFile.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
+        vault.keyResolver(explicitFile: keyFile.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
     }
 }
 

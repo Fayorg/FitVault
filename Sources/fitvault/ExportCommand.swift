@@ -31,7 +31,7 @@ struct ExportCommand: AsyncParsableCommand {
         let end = try to.map(Self.date)
         let vault = options.vault
         let database = try vault.openDatabase()
-        let exporter = Exporter(database: database, paths: vault.paths)
+        let exporter = vault.exporter(database)
         var destination: URL?
         if let out {
             var url = URL(fileURLWithPath: (out as NSString).expandingTildeInPath)

@@ -51,7 +51,7 @@ struct FitCommand: AsyncParsableCommand {
     func run() async throws {
         let vault = options.vault
         let reader = try vault.openReadOnlyDatabase()
-        let loader = ActivityFITLoader(reader: reader, activities: vault.paths.activities) {
+        let loader = ActivityFITLoader(reader: reader, activities: vault.activityFiles) {
             (try? vault.loadSettings()) ?? Settings()
         }
         if checkAll {

@@ -24,7 +24,7 @@ struct FITToolHarness {
             try db.execute(sql: "INSERT INTO activity (id, date, start_local, type_key, name) VALUES (6, '2026-12-02', '2026-12-02T08:00:00', 'running', 'Evening run')")
             try db.execute(sql: "INSERT INTO activity_file (activity_id, path, bytes, sha256, downloaded_at) VALUES (5, '5.zip', 1, 'x', 'x')")
         }
-        tools = VaultTools(reader: database.writer, writer: database.writer, activities: activities ? folder : nil)
+        tools = VaultTools(reader: database.writer, writer: database.writer, activities: activities ? ActivityFiles(folder: folder) : nil)
     }
 
     func call(_ arguments: [String: Value]) async -> (text: String, isError: Bool) {

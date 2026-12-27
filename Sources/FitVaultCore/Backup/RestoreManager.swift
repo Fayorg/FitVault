@@ -85,6 +85,8 @@ public enum RestoreOrigin: Sendable, Hashable {
 }
 
 public struct RestoreManager: Sendable {
+    static let damagedPrefix = "damaged-"
+
     public let vault: Vault
     let secrets: any SecretStore
     let connector: any BackupConnecting
@@ -92,7 +94,8 @@ public struct RestoreManager: Sendable {
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
 
-    public init(vault: Vault, secrets: any SecretStore = KeychainSecretStore()) {
+    public init(vault: Vault, secrets: (any SecretStore)? = nil) {
+        let secrets = secrets ?? vault.secrets
         self.init(vault: vault, secrets: secrets, connector: BackupConnector(paths: vault.paths, secrets: secrets))
     }
 
@@ -129,7 +132,7 @@ public struct RestoreManager: Sendable {
         switch origin {
         case .file(let url):
             let others = try? await PlaceContents(store: FolderStore(root: url.deletingLastPathComponent()), place: .thisMac, timeZone: timeZone).keyHeaders(home: "")
-            return try BackupReader.open(url) { try unlock.key(for: $0, others: others ?? [], keyring: keyring) }
+            return try BackupReader.open(url, inMemory: vault.lock.isOn) { try unlock.key(for: $0, others: others ?? [], keyring: keyring) }
         case .place(let place, let backup):
             return try await withStore(place) { contents in
                 let folder = try WorkFolder()
@@ -140,14 +143,14 @@ public struct RestoreManager: Sendable {
                 if case .passphrase = unlock {
                     others = (try? await contents.keyHeaders(home: backup.home)) ?? []
                 }
-                return try BackupReader.open(copy, date: backup.date) { try unlock.key(for: $0, others: others, keyring: keyring) }
+                return try BackupReader.open(copy, date: backup.date, inMemory: vault.lock.isOn) { try unlock.key(for: $0, others: others, keyring: keyring) }
             }
         }
     }
 
     public func preview(_ backup: OpenedBackup, database: AppDatabase?) async throws -> RestorePreview {
         let rows = backup.manifest.rows
-        let queue = try DatabaseQueue(path: backup.database.path, configuration: .readingOnly)
+        let queue = try backup.openDatabase()
         defer { try? queue.close() }
         var newer: [BackupLogCount] = []
         if let database, let entries = try? await newerEntries(in: database, than: queue, date: backup.date) {
@@ -226,7 +229,7 @@ public struct RestoreManager: Sendable {
         let staged = backup.folder.file("staged.sqlite")
         try? FileManager.default.removeItem(at: staged)
         try FileManager.default.copyItem(at: backup.database, to: staged)
-        let queue = try DatabaseQueue(path: staged.path)
+        let queue = try DatabaseQueue(path: staged.path, configuration: Configuration(key: backup.databaseKey))
         defer { try? queue.close() }
         try Migrations.migrator.migrate(queue)
         try await queue.write { db in
@@ -379,14 +382,14 @@ public struct RestoreManager: Sendable {
         var kept: URL?
         let files = ["", "-wal", "-shm"].map { URL(fileURLWithPath: paths.database.path + $0) }.filter { manager.fileExists(atPath: $0.path) }
         if !files.isEmpty {
-            let folder = paths.root.appendingPathComponent("damaged-" + BackupName.make(clock(), encrypted: false).dropLast(BackupName.suffix.count), isDirectory: true)
+            let folder = paths.root.appendingPathComponent(Self.damagedPrefix + BackupName.make(clock(), encrypted: false).dropLast(BackupName.suffix.count), isDirectory: true)
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             for file in files {
                 try manager.moveItem(at: file, to: folder.appendingPathComponent(file.lastPathComponent))
             }
             kept = folder
         }
-        try await staged.vacuum(into: paths.database.path)
+        try await staged.writeCopy(to: paths.database, key: vault.lock.key())
         return kept
     }
 
@@ -413,10 +416,9 @@ public struct RestoreManager: Sendable {
                 NeededFile(id: $0["activity_id"], bytes: $0["bytes"], sha256: $0["sha256"])
             }
         }
-        let paths = vault.paths
+        let saved = vault.activityFiles
         let missing = rows.filter { row in
-            let file = paths.activityFile(id: row.id)
-            return !FileManager.default.fileExists(atPath: file.path) || BackupArchive.size(file) != row.bytes
+            saved.size(row.id) != row.bytes
         }
         guard !missing.isEmpty else {
             return
@@ -435,15 +437,20 @@ public struct RestoreManager: Sendable {
     private func copyFiles(_ files: [NeededFile], backup: OpenedBackup, origin: RestoreOrigin, onEvent: @escaping @Sendable (RestoreEvent) -> Void) async -> Set<Int> {
         do {
             if let embedded = backup.embeddedFiles {
-                return await copyFiles(files, backup: backup, store: FolderStore(root: embedded), folder: "", key: nil, onEvent: onEvent)
+                return await copyFiles(files, backup: backup, key: nil, onEvent: onEvent) { try embedded.read($0) }
             }
             let folder = backup.isOldFormat ? PlaceContents.oldFilesFolder : PlaceContents.filesFolder
             switch origin {
             case .file(let url):
-                return await copyFiles(files, backup: backup, store: FolderStore(root: url.deletingLastPathComponent()), folder: folder, key: backup.key, onEvent: onEvent)
+                let store = FolderStore(root: url.deletingLastPathComponent())
+                return await copyFiles(files, backup: backup, key: backup.key, onEvent: onEvent) {
+                    try await fetch(StorePath.join(folder, $0), from: store, backup: backup)
+                }
             case .place(let place, let stored):
                 return try await withStore(place) { contents in
-                    await copyFiles(files, backup: backup, store: contents.store, folder: StorePath.join(stored.home, folder), key: backup.key, onEvent: onEvent)
+                    await copyFiles(files, backup: backup, key: backup.key, onEvent: onEvent) {
+                        try await fetch(StorePath.join(stored.home, folder, $0), from: contents.store, backup: backup)
+                    }
                 }
             }
         } catch {
@@ -451,10 +458,20 @@ public struct RestoreManager: Sendable {
         }
     }
 
-    private func copyFiles(_ files: [NeededFile], backup: OpenedBackup, store: any BackupStore, folder: String, key: BackupKey?, onEvent: @escaping @Sendable (RestoreEvent) -> Void) async -> Set<Int> {
+    private func fetch(_ path: String, from store: any BackupStore, backup: OpenedBackup) async throws -> Data? {
+        let download = backup.folder.file("activity-download")
+        defer { try? FileManager.default.removeItem(at: download) }
+        try await store.download(path, to: download)
+        guard let key = backup.key else {
+            return try Data(contentsOf: download)
+        }
+        return try BackupCrypto.isEncrypted(download) ? BackupCrypto.decrypt(download, key: key) : nil
+    }
+
+    private func copyFiles(_ files: [NeededFile], backup: OpenedBackup, key: BackupKey?, onEvent: @escaping @Sendable (RestoreEvent) -> Void, fetch: (String) async throws -> Data?) async -> Set<Int> {
         let known = Dictionary(backup.manifest.activityFiles.map { ($0.id, $0) }) { first, _ in first }
+        let saved = vault.activityFiles
         var copied = Set<Int>()
-        try? FileManager.default.createDirectory(at: vault.paths.activities, withIntermediateDirectories: true)
         for (index, file) in files.enumerated() {
             guard !Task.isCancelled else {
                 break
@@ -464,29 +481,12 @@ public struct RestoreManager: Sendable {
             guard let name else {
                 continue
             }
-            let download = backup.folder.file("activity-download")
-            let plain = backup.folder.file("activity-plain")
             do {
-                try await store.download(StorePath.join(folder, name), to: download)
-                if key != nil {
-                    guard try BackupCrypto.isEncrypted(download), let key else {
-                        continue
-                    }
-                    try BackupCrypto.decrypt(download, to: plain, key: key)
-                } else {
-                    try? FileManager.default.removeItem(at: plain)
-                    try FileManager.default.moveItem(at: download, to: plain)
-                }
-                let expected = known[file.id]?.sha256 ?? file.sha256
-                guard try FileDigest.hex(plain) == expected else {
+                guard let data = try await fetch(name), sha256Hex(data) == known[file.id]?.sha256 ?? file.sha256 else {
                     continue
                 }
-                let target = vault.paths.activityFile(id: file.id)
-                try? FileManager.default.removeItem(at: target)
-                try FileManager.default.moveItem(at: plain, to: target)
+                try saved.write(data, id: file.id)
                 copied.insert(file.id)
-            } catch BackupStoreError.notFound {
-                continue
             } catch BackupStoreError.unreachable {
                 break
             } catch {
@@ -494,13 +494,5 @@ public struct RestoreManager: Sendable {
             }
         }
         return copied
-    }
-}
-
-extension Configuration {
-    static var readingOnly: Configuration {
-        var configuration = Configuration()
-        configuration.readonly = true
-        return configuration
     }
 }

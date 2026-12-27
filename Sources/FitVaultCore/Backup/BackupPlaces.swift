@@ -7,8 +7,8 @@ public struct BackupPlaces: Sendable {
     let connect: @Sendable (any SecretStore) -> any BackupConnecting
     let mac: String
 
-    public init(vault: Vault, secrets: any SecretStore = KeychainSecretStore()) {
-        self.init(vault: vault, secrets: secrets, mac: MacName.current()) { BackupConnector(paths: vault.paths, secrets: $0) }
+    public init(vault: Vault, secrets: (any SecretStore)? = nil) {
+        self.init(vault: vault, secrets: secrets ?? vault.secrets, mac: MacName.current()) { BackupConnector(paths: vault.paths, secrets: $0) }
     }
 
     init(vault: Vault, secrets: any SecretStore, mac: String, connect: @escaping @Sendable (any SecretStore) -> any BackupConnecting) {
@@ -200,8 +200,8 @@ public struct BackupEncryption: Sendable {
     let secrets: any SecretStore
     let iterations: Int
 
-    public init(vault: Vault, secrets: any SecretStore = KeychainSecretStore()) {
-        self.init(vault: vault, secrets: secrets, iterations: BackupKeyHeader.iterations)
+    public init(vault: Vault, secrets: (any SecretStore)? = nil) {
+        self.init(vault: vault, secrets: secrets ?? vault.secrets, iterations: BackupKeyHeader.iterations)
     }
 
     init(vault: Vault, secrets: any SecretStore, iterations: Int) {
@@ -219,6 +219,7 @@ public struct BackupEncryption: Sendable {
             }
             $0.backupEncryption = header
         }
+        try vault.lock.setRecovery(key, header: header)
     }
 
     public func currentKey() throws -> BackupKey {

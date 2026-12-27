@@ -294,7 +294,7 @@ struct BackupRunnerTests {
         try bench.places.remove("new")
         try bench.places.remove("this-mac")
         #expect(try bench.vault.loadSettings().backupPlaces.map(\.id) == ["this-mac"])
-        #expect(bench.secrets.accounts.isEmpty)
+        #expect(bench.keychain.accounts.isEmpty)
         #expect(bench.remoteFiles("FitVault") == ["Test Mac", "fitvault.json"])
     }
 

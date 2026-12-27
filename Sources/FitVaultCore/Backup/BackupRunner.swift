@@ -47,7 +47,8 @@ public struct BackupRunner: Sendable {
 
     static let checkInterval: TimeInterval = 30 * 86400
 
-    public init(vault: Vault, database: AppDatabase, secrets: any SecretStore = KeychainSecretStore()) {
+    public init(vault: Vault, database: AppDatabase, secrets: (any SecretStore)? = nil) {
+        let secrets = secrets ?? vault.secrets
         self.init(vault: vault, database: database, secrets: secrets, connector: BackupConnector(paths: vault.paths, secrets: secrets))
     }
 
@@ -119,7 +120,7 @@ public struct BackupRunner: Sendable {
     }
 
     func encryptionKey(_ place: BackupPlace, settings: Settings) throws -> (BackupKey, BackupKeyHeader)? {
-        guard place.encrypted else {
+        guard place.encrypted || vault.lock.isOn else {
             return nil
         }
         guard let header = settings.backupEncryption else {
@@ -154,7 +155,7 @@ public struct BackupRunner: Sendable {
             let place = try await ready(unprepared, store: store)
             onEvent(.preparing)
             let made = try await package.get {
-                try await BackupArchive.make(database: database, paths: vault.paths, settings: settings, date: freeDate(), mac: mac)
+                try await BackupArchive.make(database: database, files: vault.activityFiles, settings: settings, date: freeDate(), mac: mac)
             }
             let outcome = try await copy(made, to: PlaceContents(store: store, place: place, timeZone: timeZone), settings: settings, lock: lock, onEvent: onEvent)
             await store.close()
@@ -216,7 +217,7 @@ public struct BackupRunner: Sendable {
 
     private func file(_ package: BackupPackage, lock: (key: BackupKey, header: BackupKeyHeader)?) throws -> URL {
         guard let lock else {
-            return package.file
+            return try package.readable()
         }
         return try package.encrypted(key: lock.key, header: lock.header)
     }
@@ -242,7 +243,13 @@ public struct BackupRunner: Sendable {
         for (index, file) in missing.enumerated() {
             try Task.checkCancellation()
             onEvent(.copyingFiles(contents.place.id, done: index, total: missing.count))
-            try await uploadActivityFile(vault.paths.activityFile(id: file.id), file: file, to: contents, lock: lock, folder: folder)
+            guard let lock, vault.lock.isOn else {
+                try await uploadActivityFile(vault.paths.activityFile(id: file.id), file: file, to: contents, lock: lock, folder: folder)
+                continue
+            }
+            let encrypted = folder.file("activity" + BackupName.suffix)
+            try BackupCrypto.encrypt(vault.activityFiles.read(file.id), to: encrypted, key: lock.key, header: lock.header)
+            try await contents.store.upload(encrypted, to: StorePath.join(contents.files, file.storedName(key: lock.key)))
         }
         return missing.count
     }
@@ -307,14 +314,14 @@ public struct BackupRunner: Sendable {
         defer { folder.remove() }
         let copy = folder.file("check" + BackupName.suffix)
         try await store.download(path, to: copy)
-        try BackupReader.open(copy) { _ in key }.discard()
+        try BackupReader.open(copy, inMemory: vault.lock.isOn) { _ in key }.discard()
     }
 
     func saveCurrentState(_ settings: Settings) async throws -> String {
         let place = settings.backupPlace(BackupPlace.thisMacID) ?? .thisMac
-        let lock = try? encryptionKey(place, settings: settings)
+        let lock = vault.lock.isOn ? try encryptionKey(place, settings: settings) : try? encryptionKey(place, settings: settings)
         let store = try await connector.open(place, automatic: false)
-        let package = try await BackupArchive.make(database: database, paths: vault.paths, settings: settings, date: clock(), mac: mac)
+        let package = try await BackupArchive.make(database: database, files: vault.activityFiles, settings: settings, date: clock(), mac: mac)
         defer { package.folder.remove() }
         let contents = PlaceContents(store: store, place: place, timeZone: timeZone)
         let name = try await upload(package, to: contents, lock: lock) { _ in }
@@ -324,16 +331,18 @@ public struct BackupRunner: Sendable {
 
     public func saveCopy(to file: URL, encrypted: Bool) async throws {
         let settings = try vault.loadSettings()
-        let package = try await BackupArchive.make(database: database, paths: vault.paths, settings: settings, date: clock(), mac: mac, embedsActivityFiles: true)
+        let package = try await BackupArchive.make(database: database, files: vault.activityFiles, settings: settings, date: clock(), mac: mac, embedsActivityFiles: true)
         defer { package.folder.remove() }
-        var source = package.file
-        if encrypted {
+        let source: URL
+        if encrypted || vault.lock.isOn {
             var place = BackupPlace.thisMac
             place.encrypted = true
             guard let lock = try encryptionKey(place, settings: settings) else {
                 throw BackupError.encryptionNotSetUp
             }
             source = try package.encrypted(key: lock.0, header: lock.1)
+        } else {
+            source = try package.readable()
         }
         let folder = FolderStore(root: file.deletingLastPathComponent())
         try await folder.upload(source, to: file.lastPathComponent)
@@ -423,7 +432,7 @@ public struct BackupRunner: Sendable {
                 let copy = folder.file("snapshot.sqlite")
                 try? FileManager.default.removeItem(at: copy)
                 try FileManager.default.moveItem(at: source, to: copy)
-                source = try BackupArchive.package(copy, settings: nil, activityFiles: described, sources: nil, date: backup.date, mac: mac, in: folder).file
+                source = try BackupArchive.package(copy, settings: nil, activityFiles: described, sources: nil, date: backup.date, mac: mac, in: folder).readable()
             }
             let encrypted = folder.file("encrypted")
             try BackupCrypto.encrypt(source, to: encrypted, key: lock.0, header: lock.1)

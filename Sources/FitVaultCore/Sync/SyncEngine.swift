@@ -82,6 +82,7 @@ public final class SyncEngine: Sendable {
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
     let restoreSettle: TimeInterval
+    let files: ActivityFiles
 
     public init(
         database: AppDatabase,
@@ -91,8 +92,10 @@ public final class SyncEngine: Sendable {
         settings: Settings,
         timeZone: TimeZone = .current,
         clock: @escaping @Sendable () -> Date = { Date() },
-        restoreSettle: TimeInterval = 10
+        restoreSettle: TimeInterval = 10,
+        files: ActivityFiles? = nil
     ) {
+        self.files = files ?? ActivityFiles(folder: paths.activities)
         self.restoreSettle = restoreSettle
         self.database = database
         self.sources = sources
@@ -109,9 +112,10 @@ public final class SyncEngine: Sendable {
         paths: Paths,
         settings: Settings,
         timeZone: TimeZone = .current,
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        files: ActivityFiles? = nil
     ) {
-        self.init(database: database, sources: [.personalAPI: source], paths: paths, settings: settings, timeZone: timeZone, clock: clock)
+        self.init(database: database, sources: [.personalAPI: source], paths: paths, settings: settings, timeZone: timeZone, clock: clock, files: files)
     }
 
     public func run(_ options: SyncOptions = SyncOptions(), onEvent: @escaping @Sendable (SyncEvent) -> Void = { _ in }) async throws -> SyncReport {
@@ -618,14 +622,12 @@ public final class SyncEngine: Sendable {
                 try await markFileMissing(id: id, status: raw.status, body: nil)
                 return
             }
-            let url = paths.activityFile(id: id)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try raw.data.write(to: url, options: .atomic)
+            try files.write(raw.data, id: id)
             let now = clock()
             try await database.writer.write { db in
                 try db.upsert("activity_file", [
                     ("activity_id", id),
-                    ("path", url.lastPathComponent),
+                    ("path", files.url(id).lastPathComponent),
                     ("bytes", raw.data.count),
                     ("sha256", sha256Hex(raw.data)),
                     ("downloaded_at", Timestamp.iso(now)),

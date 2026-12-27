@@ -1,3 +1,4 @@
+import BackupStores
 import Foundation
 import GarminConnectWeb
 import GarminPersonalAPI
@@ -17,26 +18,58 @@ public struct Vault: Sendable {
     public static let version = "0.5.1"
 
     public let paths: Paths
-    public let connectWebStore: any ConnectWebSessionStore
+    public let lock: VaultLock
     public let connectWebTransport: any HTTPTransport
+    let keychain: any SecretStore
+    let unlockedConnectWebStore: any ConnectWebSessionStore
 
     public init(
         paths: Paths = .default,
+        keychain: any SecretStore = KeychainSecretStore(),
         connectWebStore: any ConnectWebSessionStore = KeychainConnectWebSessionStore(),
         connectWebTransport: any HTTPTransport = URLSessionTransport()
     ) {
         self.paths = paths
-        self.connectWebStore = connectWebStore
+        self.keychain = keychain
         self.connectWebTransport = connectWebTransport
+        lock = VaultLock(paths: paths)
+        unlockedConnectWebStore = connectWebStore
+    }
+
+    public var secrets: any SecretStore {
+        sealedSecrets
+    }
+
+    private var sealedSecrets: VaultSecretStore {
+        VaultSecretStore(lock: lock, keychain: keychain)
+    }
+
+    public var connectWebStore: any ConnectWebSessionStore {
+        LockedConnectWebSessionStore(lock: lock, secrets: sealedSecrets, unlocked: unlockedConnectWebStore)
+    }
+
+    public var activityFiles: ActivityFiles {
+        ActivityFiles(folder: paths.activities, lock: lock)
+    }
+
+    public func keyResolver(explicitFile: URL? = nil) -> APIKeyResolver {
+        APIKeyResolver(explicitFile: explicitFile, secrets: secrets, isLocked: lock.isOn)
     }
 
     public func loadSettings() throws -> Settings {
-        try Settings.load(from: paths.settings)
+        guard let key = try lock.key() else {
+            return try Settings.load(from: paths.settings)
+        }
+        return try Settings.load(sealed: paths.sealedSettings, key: key)
     }
 
     public func save(_ settings: Settings) throws {
+        let key = try lock.key()
         try paths.prepare()
-        try settings.save(to: paths.settings)
+        guard let key else {
+            return try settings.save(to: paths.settings)
+        }
+        try settings.save(sealed: paths.sealedSettings, key: key)
     }
 
     @discardableResult
@@ -48,17 +81,18 @@ public struct Vault: Sendable {
     }
 
     public func openDatabase() throws -> AppDatabase {
+        let key = try lock.key()
         try paths.prepare()
-        return try AppDatabase.open(at: paths.database)
+        return try AppDatabase.open(at: paths.database, key: key)
     }
 
     public func openReadOnlyDatabase(prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
-        try AppDatabase.openReadOnly(at: paths.database, prepare: prepare)
+        try AppDatabase.openReadOnly(at: paths.database, key: lock.key(), prepare: prepare)
     }
 
     public func makeClient(
         settings: Settings,
-        keyResolver: APIKeyResolver = APIKeyResolver(),
+        keyResolver: APIKeyResolver? = nil,
         metricsHandler: (@Sendable (RequestMetrics) -> Void)? = nil
     ) -> GarminPersonalAPIClient {
         let configuration = GarminPersonalAPIClient.Configuration(
@@ -67,18 +101,22 @@ public struct Vault: Sendable {
             metricsHandler: metricsHandler
         )
         return GarminPersonalAPIClient(
-            apiKeyProvider: keyResolver.provider,
+            apiKeyProvider: (keyResolver ?? self.keyResolver()).provider,
             configuration: configuration,
-            tokenStore: FileTokenStore(url: paths.tokenCache)
+            tokenStore: LockedTokenStore(lock: lock, secrets: sealedSecrets, unlocked: FileTokenStore(url: paths.tokenCache))
         )
     }
 
     public func makeEngine(database: AppDatabase, source: any GarminDataSource, settings: Settings) -> SyncEngine {
-        SyncEngine(database: database, source: source, paths: paths, settings: settings)
+        SyncEngine(database: database, source: source, paths: paths, settings: settings, files: activityFiles)
     }
 
     public func makeEngine(database: AppDatabase, sources: SyncSources, settings: Settings) -> SyncEngine {
-        SyncEngine(database: database, sources: sources.sources, unavailable: sources.unavailable, paths: paths, settings: settings)
+        SyncEngine(database: database, sources: sources.sources, unavailable: sources.unavailable, paths: paths, settings: settings, files: activityFiles)
+    }
+
+    public func exporter(_ database: AppDatabase) -> Exporter {
+        Exporter(database: database, paths: paths, files: activityFiles)
     }
 
     public func makeConnectWebClient(settings: Settings) -> ConnectWebClient {
@@ -89,7 +127,7 @@ public struct Vault: Sendable {
 
     public func makeSources(
         settings: Settings,
-        keyResolver: APIKeyResolver = APIKeyResolver(),
+        keyResolver: APIKeyResolver? = nil,
         metricsHandler: (@Sendable (RequestMetrics) -> Void)? = nil,
         now: Date = Date()
     ) async -> SyncSources {
