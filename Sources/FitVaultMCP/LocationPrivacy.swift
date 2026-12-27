@@ -1,60 +1,37 @@
-import FitVaultCore
 import Foundation
-import GRDB
+import GarminPersonalAPI
 
-public final class LocationSharing: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Bool
+enum LocationPrivacy {
+    static let columns: [String: Set<String>] = ["activity": ["name"]]
+    static let fields = ["latitude", "longitude", "activityname", "parentname", "locationname", "tripname"].map { Array($0.utf8) }
 
-    public init(_ value: Bool = false) {
-        self.value = value
+    static func withoutPlaces(_ text: String) -> String? {
+        guard namesPlace(text) else {
+            return text
+        }
+        return (try? JSONValue(data: Data(text.utf8)).withoutPlaces.data()).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    public var isOn: Bool {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return value
-        }
-        set {
-            lock.lock()
-            value = newValue
-            lock.unlock()
+    static func namesPlace(_ text: String) -> Bool {
+        let lowercase: UInt8 = 0x20
+        return text.utf8.map { $0 | lowercase }.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress else {
+                return false
+            }
+            return fields.contains { memmem(start, bytes.count, $0, $0.count) != nil }
         }
     }
 }
 
-public enum LocationPrivacy {
-    static let datasets = ["activities", "activity_details"]
-    static let keys = ["startLatitude", "startLongitude", "endLatitude", "endLongitude"]
-    static let paths = keys.flatMap { ["$.\($0)", "$.summaryDTO.\($0)"] }
-    static let blocked = try! NSRegularExpression(pattern: #"(\bmain\b|"main"|`main`|\[main\])\s*\.|\bsqlite_dbpage\b"#, options: [.caseInsensitive])
-
-    public static func install(_ db: Database, sharing: LocationSharing) throws {
-        db.add(function: DatabaseFunction("fitvault_share_location", argumentCount: 0, pure: false) { _ in
-            sharing.isOn
-        })
-        let datasetList = datasets.map { "'\($0)'" }.joined(separator: ", ")
-        let pathList = paths.map { "'\($0)'" }.joined(separator: ", ")
-        try db.execute(sql: """
-            CREATE TEMP VIEW IF NOT EXISTS raw_payload AS
-            SELECT dataset, key, date, fetched_at, changed_at, http_status, sha256,
-                CASE
-                    WHEN dataset NOT IN (\(datasetList)) OR fitvault_share_location() THEN body
-                    WHEN json_valid(CAST(body AS TEXT)) THEN json_remove(CAST(body AS TEXT), \(pathList))
-                    ELSE NULL
-                END AS body
-            FROM main.raw_payload
-            """)
-    }
-
-    static func check(_ sql: String, sharing: Bool) throws {
-        guard !sharing else {
-            return
-        }
-        let range = NSRange(sql.startIndex..., in: sql)
-        if blocked.firstMatch(in: sql, range: range) != nil {
-            throw ToolError("Sharing GPS locations with AI apps is off in FitVault Settings, so queries can't read main.raw_payload or sqlite_dbpage directly. Use raw_payload without a schema name.")
+private extension JSONValue {
+    var withoutPlaces: JSONValue {
+        switch self {
+        case .object(let object):
+            return .object(object.filter { !LocationPrivacy.namesPlace($0.key) }.mapValues(\.withoutPlaces))
+        case .array(let items):
+            return .array(items.map(\.withoutPlaces))
+        default:
+            return self
         }
     }
 }

@@ -10,7 +10,7 @@ struct FITToolHarness {
     let directory: URL
     let tools: VaultTools
 
-    init(activities: Bool = true) throws {
+    init(activities: Bool = true, settings: Settings = Settings()) throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("fitvault-fit-tool-\(UUID().uuidString)", isDirectory: true)
         let folder = directory.appendingPathComponent("activities", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -24,7 +24,7 @@ struct FITToolHarness {
             try db.execute(sql: "INSERT INTO activity (id, date, start_local, type_key, name) VALUES (6, '2026-12-02', '2026-12-02T08:00:00', 'running', 'Evening run')")
             try db.execute(sql: "INSERT INTO activity_file (activity_id, path, bytes, sha256, downloaded_at) VALUES (5, '5.zip', 1, 'x', 'x')")
         }
-        tools = VaultTools(reader: database.writer, writer: database.writer, activities: activities ? ActivityFiles(folder: folder) : nil)
+        tools = VaultTools(reader: database.writer, writer: database.writer, activities: activities ? ActivityFiles(folder: folder) : nil, settings: { settings })
     }
 
     func call(_ arguments: [String: Value]) async -> (text: String, isError: Bool) {
@@ -59,12 +59,21 @@ struct ActivityFITToolTests {
         let json = try #require(try JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: Any])
         let activity = try #require(json["activity"] as? [String: Any])
         #expect(activity["id"] as? Int == 5)
-        #expect(activity["name"] as? String == "Morning run")
         #expect(Set(json.keys) == ["activity", "exercise_sets", "workout_steps", "logged_sets", "recorded"])
         let recorded = try #require(json["recorded"] as? [String: Any])
         let file = try #require(recorded["file"] as? [String: Any])
         #expect(file["checksum_valid"] as? Bool == true)
         #expect(recorded["records"] == nil)
+    }
+
+    @Test("The name comes only when GPS sharing is on", arguments: [false, true])
+    func name(sharing: Bool) async throws {
+        let harness = try FITToolHarness(settings: Settings(shareLocationWithAI: sharing))
+        defer { harness.cleanUp() }
+        let result = await harness.call(["id": .int(5)])
+        #expect(!result.isError)
+        #expect(result.text.components(separatedBy: "Morning run").count == (sharing ? 3 : 1))
+        #expect(result.text.contains("The activity's name is left out") == !sharing)
     }
 
     @Test("The time series comes only when it is asked for", arguments: [
@@ -106,6 +115,6 @@ struct ActivityFITToolTests {
         let result = await harness.call(["id": .int(id)])
         #expect(!result.isError)
         #expect(result.text.contains(message))
-        #expect(result.text.contains(" run"))
+        #expect(result.text.contains("running"))
     }
 }

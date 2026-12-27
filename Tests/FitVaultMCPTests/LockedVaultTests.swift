@@ -177,6 +177,22 @@ struct LockedVaultTests {
         #expect(!harness.door.isLocked)
     }
 
+    @Test("A query reads an encrypted vault once it is open and allowed")
+    func query() async throws {
+        let harness = try await LockedHarness()
+        defer { harness.remove() }
+        let outside = harness.outside
+        let call = Task {
+            try await ToolRunner(vault: outside).call("run_sql", arguments: ["sql": "SELECT score FROM sleep", "from": "today"], client: ClientInfo(name: "claude-code"))
+        }
+        let question = try await harness.question()
+        #expect(AccessText(today: .today()).headline(question.request) == "run its own query on your sleep from last night")
+        harness.desk.answer([question.id], with: .allow)
+        let answer = try await call.value
+        #expect(!answer.isError)
+        #expect(answer.text.contains("[[81]]"), "\(answer.text)")
+    }
+
     @Test("After a cancelled unlock, requests are refused without asking again for a while")
     func cancelled() async throws {
         let harness = try await LockedHarness()

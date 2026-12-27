@@ -43,14 +43,14 @@ extension VaultTools {
         case "request_access":
             return try requestedAccess(arguments)
         case "run_sql":
-            return try await queryAccess(arguments)
+            return try queryAccess(arguments)
         case "log_meal", "log_strength", "set_goal", "plan_training", "update_training", "plan_meals", "save_grocery_list", "add_note", "delete_entry":
             return .change(try await change(name, arguments, fingerprint: Self.fingerprint(name, values)))
         default:
             guard let kind = Self.kinds[name] else {
                 throw Self.unknown(name)
             }
-            return .read([kind.isDated ? DataNeed(kind, try range(of: name, arguments)) : DataNeed(kind, .undated)])
+            return .read([DataNeed(kind, kind.isDated ? .days(try range(of: name, arguments)) : .undated, showsLocation: settings().shareLocationWithAI)])
         }
     }
 
@@ -81,7 +81,7 @@ extension VaultTools {
             guard let kind = item.string("kind").flatMap(DataKind.init), kind != .everything else {
                 throw ToolError("'kind' can be \(ToolCatalog.requestable.joined(separator: ", ")).")
             }
-            let need = DataNeed(kind, kind.isDated ? try requestedDays(kind, item) : .undated)
+            let need = DataNeed(kind, kind.isDated ? try requestedDays(kind, item) : .undated, showsLocation: settings().shareLocationWithAI)
             if !needs.contains(where: { $0.covers(need) }) {
                 needs.removeAll { need.covers($0) }
                 needs.append(need)
@@ -96,7 +96,7 @@ extension VaultTools {
         case .mealPlan: try range(of: "read_meal_plan", arguments)
         default: try period(arguments, defaultDays: 7, maxDays: 3660)
         }
-        return .days(range.first, range.last)
+        return .days(range)
     }
 
     func access(to command: AppCommand) async throws -> AccessRequest? {
@@ -107,9 +107,9 @@ extension VaultTools {
             let kind: DataKind = export.format == .fit ? .activityDetails : .everything
             let subject = export.format == .fit ? "your activities" : nil
             guard export.format.supportsDateRange, export.format != .summary, let from = export.from else {
-                return .read([DataNeed(kind, .any)], subject: subject, savedAs: export.format.shortTitle)
+                return .read([DataNeed(kind, .any, showsLocation: true)], subject: subject, savedAs: export.format.shortTitle)
             }
-            return .read([DataNeed(kind, .days(from, export.to ?? today))], subject: subject, savedAs: export.format.shortTitle)
+            return .read([DataNeed(kind, .days(from, export.to ?? today), showsLocation: true)], subject: subject, savedAs: export.format.shortTitle)
         case .fit(let fit):
             if fit.includesLocation, !settings().shareLocationWithAI {
                 throw CommandError(CommandReply.location)
@@ -128,18 +128,13 @@ extension VaultTools {
             throw ToolError("No activity with id \(id).")
         }
         let name = Self.shortened([row.name ?? "activity"]).first ?? "activity"
-        return .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: date, showsLocation: showsLocation)))])
+        return .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: date)), showsLocation: showsLocation)])
     }
 
-    private func queryAccess(_ arguments: Arguments) async throws -> AccessRequest? {
-        let sql = try checkedSQL(arguments)
-        let kinds = try await reader.read { db in
-            QueryTables.kinds(of: try db.makeStatement(sql: sql))
-        }
-        guard !kinds.isEmpty else {
-            return nil
-        }
-        return .read(kinds.map { DataNeed($0, $0.isDated ? .any : .undated) }, query: sql)
+    private func queryAccess(_ arguments: Arguments) throws -> AccessRequest? {
+        let query = try query(arguments)
+        let needs = query.needs(showsLocation: settings().shareLocationWithAI)
+        return needs.isEmpty ? nil : .read(needs, query: query.sql)
     }
 
     private func change(_ name: String, _ arguments: Arguments, fingerprint: String) async throws -> DataChange {
@@ -269,7 +264,13 @@ extension VaultTools {
 
 extension DataNeed {
     init(_ kind: DataKind, _ range: DayRange) {
-        self.init(kind, .days(range.first, range.last))
+        self.init(kind, .days(range))
+    }
+}
+
+extension DataPeriod {
+    static func days(_ range: DayRange) -> DataPeriod {
+        .days(range.first, range.last)
     }
 }
 

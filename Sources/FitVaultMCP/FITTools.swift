@@ -12,7 +12,7 @@ extension VaultTools {
         }
         let settings = settings()
         let options = try fileOptions(arguments, settings)
-        var result = try await storedActivity(id)
+        var result = try await storedActivity(id, showsLocation: settings.shareLocationWithAI)
         guard let activities else {
             result["recorded"] = "Activity files are not available in this FitVault setup."
             return .object(result)
@@ -28,14 +28,16 @@ extension VaultTools {
         return .object(result)
     }
 
-    private func storedActivity(_ id: Int) async throws -> [String: Value] {
+    private func storedActivity(_ id: Int, showsLocation: Bool) async throws -> [String: Value] {
         try await reader.read { db in
-            let activity = try Output.record(db, "SELECT * FROM activity WHERE id = ?", [id])
-            guard !activity.isNull else {
+            guard var activity = try Output.record(db, "SELECT * FROM activity WHERE id = ?", [id]).objectValue else {
                 throw ToolError("No activity with id \(id).")
             }
+            if !showsLocation {
+                activity["name"] = nil
+            }
             return [
-                "activity": activity,
+                "activity": .object(activity),
                 "exercise_sets": try Output.table(db, "SELECT idx, category, sub_category, sets, reps, max_weight_kg, volume_kg, duration_s FROM exercise_set WHERE activity_id = ? ORDER BY idx", [id]),
                 "workout_steps": try Output.table(db, "SELECT workout_name, step_idx, name, intensity, exercise_category, exercise_name, exercise_weight_value, weight_display_unit, duration_type, duration_value, target_type, target_value, notes FROM workout_step WHERE activity_id = ? ORDER BY workout_idx, step_idx", [id]),
                 "logged_sets": try Output.table(db, "SELECT id, exercise, set_number, reps, weight_kg, rpe, notes FROM strength_log WHERE activity_id = ? ORDER BY exercise, set_number", [id]),

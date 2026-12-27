@@ -21,7 +21,11 @@ private func change(_ kind: DataKind, _ title: String, _ name: String, deletes: 
 }
 
 private func details(_ id: Int, _ name: String, showsLocation: Bool = false) -> AccessRequest {
-    .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: today, showsLocation: showsLocation)))])
+    .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: today)), showsLocation: showsLocation)])
+}
+
+private func list(showsLocation: Bool) -> AccessRequest {
+    .read([DataNeed(.activities, .days(today, today), showsLocation: showsLocation)])
 }
 
 @Suite("Answers that are remembered")
@@ -284,10 +288,11 @@ struct ApprovalDeskTests {
     @Test("The same change allowed twice after the calls gave up runs twice")
     func lateChanges() async {
         let desk = ApprovalDesk(patience: .milliseconds(300), stay: Self.long)
-        let calls = [await ask(desk, meal("Oats"), shows: 1), await ask(desk, meal("Oats"), shows: 2)]
+        let calls = (1...2).map { _ in Task { await desk.ask(meal("Oats"), from: claude) } }
         for call in calls {
             #expect(await call.value == .waiting)
         }
+        #expect(desk.pending.count == 2)
         desk.answer(Set(desk.pending.map(\.id)), with: .allow)
         #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
         #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
@@ -432,7 +437,9 @@ struct ApprovalQuestionTests {
         #expect(includes([nights(7), nights(1)]) == DataKind.sleep.includes)
         #expect(includes([nights(7), nights(7, .weight)]) == nil)
         #expect(includes([meal("Oats")]) == nil)
-        #expect(includes([details(1, "Upper"), details(2, "Run", showsLocation: true)])?.hasSuffix("GPS positions are included if there are any.") == true)
+        #expect(includes([details(1, "Upper"), details(2, "Run", showsLocation: true)])?.hasSuffix("Names are included, and GPS positions if there are any.") == true)
+        #expect(includes([list(showsLocation: true)])?.contains("Names are included") == true)
+        #expect(includes([list(showsLocation: false)])?.contains("Names are left out") == true)
         #expect(includes([details(1, "Upper"), nights(7)]) == nil)
     }
 
@@ -448,5 +455,7 @@ struct ApprovalQuestionTests {
         #expect(question([nights(1), details(1, "Upper"), details(2, "Run", showsLocation: true)]) == [
             "see 2 kinds of your data", "Sleep | last night", "All details of “Upper” | today", "All details of “Run” with GPS positions | today",
         ])
+        #expect(question([nights(1), list(showsLocation: true)]).last == "Activity list with names | today")
+        #expect(question([nights(1), list(showsLocation: false)]).last == "Activity list | today")
     }
 }

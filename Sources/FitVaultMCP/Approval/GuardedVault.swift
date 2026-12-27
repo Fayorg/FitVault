@@ -56,7 +56,6 @@ public struct GuardedVault: Sendable {
         } catch {
             return .failure("FitVault couldn't open the vault: \(error.localizedDescription)")
         }
-        tools.applySettings()
         guard vault.asksBeforeAI else {
             return await run(request, tools)
         }

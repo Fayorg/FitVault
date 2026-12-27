@@ -1,106 +1,103 @@
 import FitVaultCore
 import Foundation
+import GarminPersonalAPI
 import GRDB
 import MCP
 import Testing
 @testable import FitVaultMCP
 
 struct PrivacyHarness {
-    static let activityBody = #"{"activityId":1,"startLatitude":12.3456,"startLongitude":65.4321,"endLatitude":12.3511,"endLongitude":65.4377,"locationName":"Testville","summaryDTO":{"startLatitude":12.3456,"startLongitude":65.4321,"endLatitude":12.3511,"endLongitude":65.4377,"distance":5012.4}}"#
-    static let sleepBody = #"{"calendarDate":"2026-12-01","sleepTimeSeconds":27000}"#
+    static let summary = #"{"activityId":1,"activityName":"Testville Running","startLatitude":12.3456,"startLongitude":65.4321,"endLatitude":12.3511,"endLongitude":65.4377,"locationName":"Testville","distance":5012.4}"#
+    static let details = #"{"activityId":1,"activityName":"Testville Running","locationName":"Testville","summaryDTO":{"startLatitude":12.3456,"startLongitude":65.4321,"distance":5012.4},"splitSummaries":[{"splitType":"INTERVAL","startLatitude":12.3456,"endLongitude":65.4377,"distance":1000.5}]}"#
 
-    let directory: URL
-    let tools: VaultTools
+    let harness: Harness
 
-    init(sharing: Bool) throws {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("fitvault-privacy-\(UUID().uuidString)", isDirectory: true)
-        let url = directory.appendingPathComponent("fitvault.sqlite")
-        let database = try AppDatabase.open(at: url)
-        try database.writer.write { db in
-            for (dataset, key, body) in [("activities", "1", Self.activityBody), ("activity_details", "1", Self.activityBody), ("sleep", "2026-12-01", Self.sleepBody)] {
+    init(sharing: Bool) async throws {
+        harness = try Harness(settings: Settings(shareLocationWithAI: sharing))
+        try await harness.database.writer.write { db in
+            for id in 1...2 {
+                try db.execute(sql: "INSERT INTO activity (id, date, name) VALUES (?, '2026-12-15', 'Testville Running')", arguments: [id])
+            }
+            for (dataset, key, body) in [("activities", "1", Self.summary), ("activity_details", "1", Self.details), ("activity_details", "2", #"{"startLatitude":12.3456"#)] {
                 try db.execute(
                     sql: "INSERT INTO raw_payload (dataset, key, date, fetched_at, changed_at, http_status, sha256, body) VALUES (?, ?, NULL, 'x', 'x', 200, 'x', ?)",
                     arguments: [dataset, key, Data(body.utf8)]
                 )
             }
         }
-        let flag = LocationSharing()
-        let reader = try AppDatabase.openReadOnly(at: url) { db in
-            try LocationPrivacy.install(db, sharing: flag)
-        }
-        tools = VaultTools(reader: reader, writer: database.writer, locationSharing: flag, settings: { Settings(shareLocationWithAI: sharing) })
     }
 
-    func sql(_ query: String) async -> (text: String, isError: Bool) {
-        let result = await tools.call("run_sql", arguments: ["sql": .string(query)])
-        guard case .text(let text, _, _) = result.content.first else {
-            return ("", true)
-        }
-        return (text, result.isError == true)
-    }
-
-    func cleanUp() {
-        try? FileManager.default.removeItem(at: directory)
+    func sql(_ query: String) async -> ToolAnswer {
+        await harness.tools.answer("run_sql", arguments: ["sql": .string(query)])
     }
 }
 
 @Suite("Location privacy")
 struct LocationPrivacyTests {
-    @Test("With sharing off, run_sql never returns activity coordinates")
-    func hidesCoordinates() async throws {
-        let harness = try PrivacyHarness(sharing: false)
-        defer { harness.cleanUp() }
-        let all = await harness.sql("SELECT dataset, CAST(body AS TEXT) AS body FROM raw_payload")
-        #expect(!all.isError)
-        #expect(!all.text.contains("Latitude"))
-        #expect(!all.text.contains("Longitude"))
-        #expect(!all.text.contains("12.3"))
-        #expect(all.text.contains("Testville"))
-        #expect(all.text.contains("5012.4"))
-        #expect(all.text.contains("sleepTimeSeconds"))
-        let extracted = await harness.sql("SELECT json_extract(CAST(body AS TEXT), '$.summaryDTO.startLatitude') AS lat, json_extract(CAST(body AS TEXT), '$.startLongitude') AS lon FROM raw_payload WHERE dataset = 'activities'")
-        #expect(!extracted.isError)
-        #expect(!extracted.text.contains("12.3"))
-        #expect(!extracted.text.contains("65.4"))
-    }
-
-    @Test("With sharing off, run_sql refuses to bypass the filtered view", arguments: [
-        "SELECT body FROM main.raw_payload",
-        "SELECT body FROM \"main\".raw_payload",
-        "SELECT body FROM MAIN . raw_payload",
-        "SELECT body FROM [main].raw_payload",
-        "SELECT data FROM sqlite_dbpage",
+    @Test("With sharing off, a query never gets coordinates or places, however deep they sit", arguments: [
+        "SELECT * FROM raw_activities",
+        "SELECT * FROM raw_activity_details",
+        "SELECT value FROM raw_activity_details, json_tree(body) WHERE json_valid(body)",
+        "SELECT json_extract(body, '$.summaryDTO.startLatitude') AS a, json_extract(body, '$.splitSummaries[0].endLongitude') AS b FROM raw_activity_details",
+        "SELECT hex(body) FROM raw_activity_details",
+        "SELECT name, id FROM activity",
+        "SELECT id AS place FROM activity WHERE name IS NOT NULL",
     ])
-    func refusesBypass(_ query: String) async throws {
-        let harness = try PrivacyHarness(sharing: false)
-        defer { harness.cleanUp() }
-        let result = await harness.sql(query)
-        #expect(result.isError)
-        #expect(result.text.contains("Sharing GPS locations with AI apps is off"))
+    func hidesPlaces(query: String) async throws {
+        let answer = try await PrivacyHarness(sharing: false).sql(query)
+        #expect(!answer.isError, "\(answer.text)")
+        for hidden in ["atitude", "ongitude", "12.3", "65.4", "31322E33", "Testville", "5465737476696C6C65", #"[[1]"#] {
+            #expect(!answer.text.contains(hidden), "\(hidden)")
+        }
     }
 
-    @Test("With sharing on, run_sql returns the raw JSON unchanged")
-    func sharesCoordinates() async throws {
-        let harness = try PrivacyHarness(sharing: true)
-        defer { harness.cleanUp() }
-        let all = await harness.sql("SELECT CAST(body AS TEXT) AS body FROM raw_payload WHERE dataset = 'activity_details'")
-        #expect(all.text.contains("startLatitude"))
-        let direct = await harness.sql("SELECT CAST(body AS TEXT) AS body FROM main.raw_payload WHERE dataset = 'activities'")
-        #expect(!direct.isError)
-        #expect(direct.text.contains("12.3456"))
+    @Test("With sharing off, everything else stays")
+    func keepsTheRest() async throws {
+        let harness = try await PrivacyHarness(sharing: false)
+        let details = await harness.sql("SELECT body FROM raw_activity_details")
+        for kept in ["activityId", "5012.4", "INTERVAL", "1000.5"] {
+            #expect(details.text.contains(kept), "\(kept)")
+        }
+        #expect(await harness.sql("SELECT COUNT(*) - COUNT(body) AS unreadable FROM raw_activity_details").text.contains("[[1]]"))
     }
 
-    @Test("Normalized tables have no coordinate columns")
-    func schemaHasNoCoordinates() async throws {
-        let harness = try PrivacyHarness(sharing: false)
-        defer { harness.cleanUp() }
-        let result = await harness.tools.call("describe_schema", arguments: [:])
-        guard case .text(let text, _, _) = result.content.first else {
-            Issue.record("No text content")
-            return
+    @Test("With sharing on, a query gets the name and Garmin's answer unchanged")
+    func sharesPlaces() async throws {
+        let answer = try await PrivacyHarness(sharing: true).harness.call("run_sql", ["sql": "SELECT body, name FROM raw_activity_details JOIN activity ON id = activity_id WHERE id = 1"])
+        #expect(rows(answer.json).first?["body"] as? String == PrivacyHarness.details)
+        #expect(rows(answer.json).first?["name"] as? String == "Testville Running")
+    }
+
+    @Test("No table has a coordinate column")
+    func schemaHasNoCoordinates() throws {
+        for table in QueryTables.all {
+            #expect(table.columnNames.filter { LocationPrivacy.namesPlace($0) || $0.contains("position") } == [], "\(table.name)")
         }
-        for word in ["latitude", "longitude", "position_lat", "position_long"] {
-            #expect(!text.lowercased().contains(word), "\(word)")
+    }
+
+    @Test("A town in the name of an activity reaches an app only when sharing is on", arguments: [false, true])
+    func town(sharing: Bool) async throws {
+        let harness = try Harness(settings: Settings(shareLocationWithAI: sharing))
+        let body = #"{"events":[{"activityName":"Testville Running","type":"running"}],"parentName":"Testville","locationName":"Testville","jetLagTripName":"Testville"}"#
+        try await harness.database.writer.write { db in
+            try db.execute(sql: "INSERT INTO activity (id, date, start_local, type_key, name) VALUES (1, '2026-12-15', '2026-12-15T18:00:00', 'running', 'Testville Running')")
+            for dataset in Dataset.allCases.map(\.rawValue) + ["activity_details", "activity_workouts"] {
+                let isActivity = dataset == "activities" || dataset.hasPrefix("activity_")
+                try QueryCopyTests.insert(db, dataset, key: isActivity ? "1" : "2026-12-15", date: isActivity ? nil : CalendarDate("2026-12-15"), body: dataset == "wellnessActivities" ? #"[{"calendarDate":"2026-12-15","activityName":"Testville"}]"# : body)
+            }
         }
+        for tool in ["list_activities", "read_activity", "read_strength"] {
+            let answer = await harness.tools.answer(tool, arguments: tool == "read_activity" ? ["id": 1] : [:])
+            #expect(!answer.isError)
+            #expect(answer.text.contains("Testville") == (sharing && tool != "read_strength"), "\(tool)")
+        }
+        for table in QueryTables.all {
+            let answer = await harness.tools.answer("run_sql", arguments: ["sql": .string("SELECT * FROM \(table.name)")])
+            #expect(!answer.isError)
+            #expect(answer.text.contains("Testville") == (sharing && (table.name == "activity" || table.name.hasPrefix("raw_"))), "\(table.name)")
+        }
+        let days = await harness.tools.answer("read_days", arguments: ["data": .array(VaultTools.comparable.map { .string($0.rawValue) })])
+        #expect(!days.isError)
+        #expect(!days.text.contains("Testville"))
     }
 }

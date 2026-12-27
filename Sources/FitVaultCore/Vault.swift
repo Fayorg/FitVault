@@ -15,7 +15,7 @@ public struct SyncSources: Sendable {
 }
 
 public struct Vault: Sendable {
-    public static let version = "0.5.1"
+    public static let version = "0.6.0"
 
     public let paths: Paths
     public let lock: VaultLock
@@ -97,8 +97,8 @@ public struct Vault: Sendable {
         return try AppDatabase.open(at: paths.database, key: key)
     }
 
-    public func openReadOnlyDatabase(prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
-        try AppDatabase.openReadOnly(at: paths.database, key: lock.key(), prepare: prepare)
+    public func openReadOnlyDatabase() throws -> any DatabaseReader {
+        try AppDatabase.openReadOnly(at: paths.database, key: lock.key())
     }
 
     public func makeClient(

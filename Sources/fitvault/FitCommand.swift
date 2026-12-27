@@ -30,7 +30,7 @@ struct FitCommand: AsyncParsableCommand {
     @Option(name: .customLong("field"), help: "Only these time-series fields, e.g. heart_rate.")
     var fields: [String] = []
 
-    @Flag(name: .customLong("gps"), help: "Include GPS positions.")
+    @Flag(name: .customLong("gps"), help: "Include the activity's name and GPS positions.")
     var gps = false
 
     @Flag(name: .customLong("messages"), help: "Print every decoded message instead of the report.")
