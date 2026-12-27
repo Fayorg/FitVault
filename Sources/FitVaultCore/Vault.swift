@@ -97,8 +97,8 @@ public struct Vault: Sendable {
         return try AppDatabase.open(at: paths.database, key: key)
     }
 
-    public func openReadOnlyDatabase(prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
-        try AppDatabase.openReadOnly(at: paths.database, key: lock.key(), prepare: prepare)
+    public func openReadOnlyDatabase() throws -> any DatabaseReader {
+        try AppDatabase.openReadOnly(at: paths.database, key: lock.key())
     }
 
     public func makeClient(

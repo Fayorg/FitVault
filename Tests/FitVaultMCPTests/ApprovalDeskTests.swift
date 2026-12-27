@@ -21,7 +21,7 @@ private func change(_ kind: DataKind, _ title: String, _ name: String, deletes: 
 }
 
 private func details(_ id: Int, _ name: String, showsLocation: Bool = false) -> AccessRequest {
-    .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: today, showsLocation: showsLocation)))])
+    .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: today)), showsLocation: showsLocation)])
 }
 
 @Suite("Answers that are remembered")

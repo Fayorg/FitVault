@@ -324,60 +324,47 @@ extension VaultTools {
     }
 
     static let schemaNotes: Value = [
+        "period": "run_sql fills these tables only with the days from 'from' to 'to'. goal, profile, vo2max, raw_profile, raw_heart_rate_zones, raw_fitness_age and raw_vo2max have no period and are always complete.",
         "units": "kg, kcal, meters, seconds, ms for HRV; _h and _min columns are hours and minutes. Dates are local YYYY-MM-DD.",
-        "layers": "raw_payload keeps the original Garmin JSON (dataset, key, date, body). Normalized tables hold the common fields. goal, training_plan, meal_plan, grocery_list, note, meal_log and strength_log are coaching tables written through the tools.",
-        "views": "v_weight_daily: last weigh-in per day with a 7-day average. v_nutrition_daily: meal_log plus Garmin food logs per day. v_week: Monday-to-Sunday weekly rollup.",
-        "sleep_stage": "Sleep stage timeline from Garmin Connect web (unofficial, only filled when the user turned it on): one row per stretch of deep, light, rem or awake, in order, with GMT and local start and end and duration_s. date is the night's date (the morning it ended) and joins sleep.date; per-stage sums match sleep.deep_s, light_s, rem_s and awake_s. The full Garmin answer, with heart rate, stress, Body Battery, HRV, respiration and movement during the night, is in raw_payload with dataset 'sleepStages'. Garmin archives nights after a few months; archived nights come back as the restore in connect_web_restore reaches them.",
-        "steps_interval": "15-minute step buckets from Garmin Connect web (unofficial, only filled when the user turned it on). date is the local day; sum steps by date to match daily_summary.steps. Around DST changes Garmin's adjacent days can share an hour of buckets, so sum per date, not across a GMT range spanning two days. Days Garmin returned no steps for have no rows; their raw JSON is in raw_payload with dataset 'stepsIntraday'. Garmin archives this data after a few months; archived days are restored a few per day while restore is on, and connect_web_restore tracks that.",
+        "data": "What the user is asked for when a query reads the table. In tables with several kinds, columns are grouped by kind: name only the ones you need. * and COUNT(*) ask for all of them.",
+        "raw_tables": "Garmin's original JSON, one row per day in body. Use json_extract and json_each. Prefer the other tables, which hold the common fields. raw_activity_details and raw_activity_workouts have one row per activity.",
+        "coaching_tables": "goal, training_plan, meal_plan, grocery_list, note, meal_log and strength_log are written through the tools.",
+        "summaries": "v_weight_daily: last weigh-in per day with a 7-day average. v_nutrition_daily: meal_log plus Garmin food logs per day. v_week: whole Monday-to-Sunday weeks, so the period starts on a Monday. All are calculated before the period is cut out.",
+        "sleep_stage": "Sleep stage timeline from Garmin Connect web (unofficial, only filled when the user turned it on): one row per stretch of deep, light, rem or awake, in order, with GMT and local start and end and duration_s. date is the night's date (the morning it ended) and joins sleep.date; per-stage sums match sleep.deep_s, light_s, rem_s and awake_s. raw_sleep_stages has the full Garmin answer, with heart rate, stress, Body Battery, HRV, respiration and movement during the night. Garmin archives nights after a few months, and FitVault restores them over time.",
+        "steps_interval": "15-minute step buckets from Garmin Connect web (unofficial, only filled when the user turned it on). date is the local day; sum steps by date to match daily_summary.steps. Around DST changes Garmin's adjacent days can share an hour of buckets, so sum per date, not across a GMT range spanning two days. Days Garmin returned no steps for have no rows. Garmin archives this data after a few months, and FitVault restores it over time.",
     ]
 
-    func describeSchema() async throws -> Value {
-        try await reader.read { db in
-            let objects = try Row.fetchAll(db, sql: """
-                SELECT name, type FROM sqlite_master
-                WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'grdb_%'
-                ORDER BY type, name
-                """)
-            var tables: [String: Value] = [:]
-            for object in objects {
-                let name: String = object["name"]
-                let type: String = object["type"]
-                let columns = try Row.fetchAll(db, sql: "SELECT name, type FROM pragma_table_info(?)", arguments: [name]).map { column -> Value in
-                    let columnName: String = column["name"]
-                    let columnType: String = column["type"] ?? ""
-                    return .string(columnType.isEmpty ? columnName : "\(columnName) \(columnType)")
-                }
-                tables[name] = ["kind": .string(type), "columns": .array(columns)]
+    func describeSchema() -> Value {
+        let tables = QueryTables.all.map { table -> (String, Value) in
+            let columns: Value = if table.columnKinds.isEmpty {
+                .array(table.columns.map { .string($0) })
+            } else {
+                .object(Dictionary(grouping: table.columns) { table.columnKinds[QueryTable.name(of: $0)]?.rawValue ?? "any" }
+                    .mapValues { .array($0.map { .string($0) }) })
             }
-            return ["notes": Self.schemaNotes, "objects": .object(tables)]
+            return (table.name, ["data": .array(table.kinds.map { .string($0.rawValue) }), "columns": columns])
         }
+        return ["notes": Self.schemaNotes, "tables": .object(Dictionary(uniqueKeysWithValues: tables))]
     }
 
-    func checkedSQL(_ arguments: Arguments) throws -> String {
+    func query(_ arguments: Arguments) throws -> QueryCopy {
         let sql = try arguments.requiredString("sql")
         let keyword = sql.drop { $0.isWhitespace || $0 == "(" }.prefix(6).uppercased()
         guard keyword.hasPrefix("SELECT") || keyword.hasPrefix("WITH") else {
             throw ToolError("Only SELECT queries are allowed.")
         }
-        guard sql.range(of: #"\b(ATTACH|DETACH|PRAGMA)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else {
-            throw ToolError("ATTACH, DETACH and PRAGMA are not allowed.")
-        }
-        try LocationPrivacy.check(sql, sharing: locationSharing.isOn)
-        return sql
+        return try QueryCopy(sql: sql, range: range(of: "run_sql", arguments))
     }
 
     func runSQL(_ arguments: Arguments) async throws -> Value {
-        let sql = try checkedSQL(arguments)
+        let query = try query(arguments)
         let limit = try limit(arguments, default: 500, max: 2000)
+        let showsLocation = settings().shareLocationWithAI
         let reader = reader
+        let today = today
         return try await withTimeout(sqlTimeout) {
-            try await reader.read { db in
-                let statement = try db.makeStatement(sql: sql)
-                guard statement.isReadonly else {
-                    throw ToolError("Only read-only queries are allowed.")
-                }
-                return try Output.table(db, sql, limit: limit)
-            }
+            let table = try await query.run(on: reader, today: today, showsLocation: showsLocation, limit: limit)
+            return .object((table.objectValue ?? [:]).merging(["from": .string(query.range.from), "to": .string(query.range.to)]) { old, _ in old })
         }
     }
 

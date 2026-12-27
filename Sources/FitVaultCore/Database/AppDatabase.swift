@@ -25,16 +25,15 @@ public final class AppDatabase: Sendable {
         return try AppDatabase(pool)
     }
 
-    public static func openReadOnly(at url: URL, prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
-        try openReadOnly(at: url, key: nil, prepare: prepare)
+    public static func openReadOnly(at url: URL) throws -> any DatabaseReader {
+        try openReadOnly(at: url, key: nil)
     }
 
-    static func openReadOnly(at url: URL, key: VaultKey?, prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
+    static func openReadOnly(at url: URL, key: VaultKey?) throws -> any DatabaseReader {
         var configuration = Configuration(key: key)
         configuration.readonly = true
         configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
-            try prepare?(db)
             try db.execute(sql: "PRAGMA query_only = ON")
         }
         return try DatabasePool(path: url.path, configuration: configuration)

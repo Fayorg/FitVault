@@ -120,7 +120,7 @@ struct ApprovalBook {
         case (.allow, .change):
             oneTimeAnswers.append(OneTimeAnswer(client: client, request: request, isAllowed: true, until: now + Self.shortStay))
         case (.allowLonger, .read(let needs, _, _, _)):
-            reads += needs.map { ReadGrant(client: client, need: DataNeed($0.kind, .any), until: now + period.longer.seconds) }
+            reads += needs.map { ReadGrant(client: client, need: DataNeed($0.kind, .any, showsLocation: $0.showsLocation), until: now + period.longer.seconds) }
         case (.allowLonger, .change(let change)):
             changes.append(ChangeGrant(client: client, kind: change.kind, until: now + period.longer.seconds))
         case (.allowAlways, _):

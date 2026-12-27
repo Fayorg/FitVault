@@ -12,7 +12,6 @@ public struct VaultTools: Sendable {
     let sqlTimeout: TimeInterval
     let activities: ActivityFiles?
     let settings: @Sendable () -> Settings
-    let locationSharing: LocationSharing
 
     public init(
         reader: any DatabaseReader,
@@ -20,7 +19,6 @@ public struct VaultTools: Sendable {
         timeZone: TimeZone = .current,
         sqlTimeout: TimeInterval = 5,
         activities: ActivityFiles? = nil,
-        locationSharing: LocationSharing = LocationSharing(),
         settings: @escaping @Sendable () -> Settings = { Settings() },
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -29,22 +27,16 @@ public struct VaultTools: Sendable {
         self.timeZone = timeZone
         self.sqlTimeout = sqlTimeout
         self.activities = activities
-        self.locationSharing = locationSharing
         self.settings = settings
         self.clock = clock
     }
 
     public static func open(vault: Vault) throws -> VaultTools {
         let database = try vault.openDatabase()
-        let sharing = LocationSharing()
-        let reader = try vault.openReadOnlyDatabase { db in
-            try LocationPrivacy.install(db, sharing: sharing)
-        }
         return VaultTools(
-            reader: reader,
+            reader: try vault.openReadOnlyDatabase(),
             writer: database.writer,
             activities: vault.activityFiles,
-            locationSharing: sharing,
             settings: { (try? vault.loadSettings()) ?? Settings() }
         )
     }
@@ -67,13 +59,8 @@ public struct VaultTools: Sendable {
 
     func answer(_ name: String, arguments: [String: Value]?) async -> ToolAnswer {
         await ToolAnswer.catching {
-            applySettings()
-            return Output.json(try await dispatch(name, Arguments(arguments)))
+            Output.json(try await dispatch(name, Arguments(arguments)))
         }
-    }
-
-    func applySettings() {
-        locationSharing.isOn = settings().shareLocationWithAI
     }
 
     func dispatch(_ name: String, _ arguments: Arguments) async throws -> Value {
@@ -95,7 +82,7 @@ public struct VaultTools: Sendable {
         case "read_profile": return try await readProfile()
         case "read_days": return try await readDays(arguments)
         case "weekly_checkin": return try weeklyCheckin(arguments)
-        case "describe_schema": return try await describeSchema()
+        case "describe_schema": return describeSchema()
         case "run_sql": return try await runSQL(arguments)
         case "request_access": return ["allowed": true]
         case "log_meal": return try await logMeal(arguments)
@@ -144,7 +131,7 @@ public struct VaultTools: Sendable {
     public func resource(_ uri: String) async throws -> String {
         switch uri {
         case "fitvault://schema":
-            return Output.json(try await describeSchema())
+            return Output.json(describeSchema())
         default:
             throw MCPError.invalidParams("Unknown resource '\(uri)'.")
         }

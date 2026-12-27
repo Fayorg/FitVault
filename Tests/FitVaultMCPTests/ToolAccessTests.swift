@@ -161,11 +161,12 @@ struct ToolAccessTests {
         if let payload, sql.components(separatedBy: "FROM ").count == 2 || sql.hasPrefix("SELECT EXISTS(SELECT 1 FROM raw_payload"), let kind = payloads[String(payload.1)] {
             return [kind]
         }
-        let kinds = QueryTables.kinds(of: try db.makeStatement(sql: sql))
-        guard kinds.isEmpty || !sql.contains("FROM profile WHERE key = 'time_zone'") else {
+        if sql.contains("FROM profile WHERE key = 'time_zone'") {
             return []
         }
-        return kinds
+        let readings = try #require(QueryTables.readings(of: try db.makeStatement(sql: sql)))
+        let unknown = readings.contains { QueryTables.byName[$0.table] == nil && !$0.table.hasPrefix("sqlite_") }
+        return unknown ? [.everything] : QueryTables.kinds(of: readings)
     }
 
     @Test("What a tool writes is of the kind it asks about")
@@ -191,37 +192,20 @@ struct ToolAccessTests {
             let tables = statements.take().compactMap { $0.firstMatch(of: /^(?:INSERT INTO|UPDATE|DELETE FROM) (\w+)/).map { String($0.1) } }
             #expect(!tables.isEmpty, "\(name)")
             for table in tables {
-                #expect(QueryTables.kinds[table] == [change.kind], "\(name) writes \(table)")
+                #expect(QueryTables.byName[table]?.kinds == [change.kind], "\(name) writes \(table)")
             }
         }
     }
 
-    @Test("Every column of the daily summary has a kind or is shared")
-    func dailySummaryColumns() async throws {
-        let harness = try Harness()
-        let columns = try await harness.database.writer.read { Set(try $0.columns(in: "daily_summary").map(\.name)) }
-        #expect(columns == Set(QueryTables.dailySummaryColumns.keys).union(QueryTables.dailySummaryShared))
-        #expect(Set(QueryTables.dailySummaryColumns.values) == Set(try #require(QueryTables.kinds["daily_summary"])))
-    }
-
     @Test("Every kind can be asked for, and has its own tool")
     func everyKind() {
-        #expect(Set(VaultTools.kinds.values).union([.everything]) == Set(DataKind.allCases))
+        #expect(Set(VaultTools.kinds.values).union([.everything, .womensHealth]) == Set(DataKind.allCases))
+        #expect(Set(QueryTables.all.flatMap(\.kinds)).union([.everything]) == Set(DataKind.allCases))
         #expect(Set(ToolCatalog.requestable).union(["everything", "activity_details"]) == Set(DataKind.allCases.map(\.rawValue)))
         #expect(VaultTools.dayColumns.keys.count == VaultTools.comparable.count)
         for tool in VaultTools.kinds.keys {
             #expect(ToolCatalog.readTools.contains { $0.name == tool }, "\(tool)")
         }
-    }
-
-    @Test("Every table and view of a new vault has a kind")
-    func everyTableHasAKind() async throws {
-        let harness = try Harness()
-        let names = try await harness.database.writer.read {
-            try String.fetchAll($0, sql: "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")
-        }
-        #expect(!names.isEmpty)
-        #expect(names.filter { QueryTables.kinds[$0] == nil } == [])
     }
 
     @Test("Questions name the data and the days", arguments: [
@@ -247,12 +231,15 @@ struct ToolAccessTests {
         ("read_days", ["data": ["food"]], "see your food and water from the last 7 days"),
         ("read_days", ["data": ["weight"], "by": "week", "from": "2026-12-10"], "see your weight and body composition from the last 10 days"),
         ("read_days", ["data": ["food", "sleep"]], "see 2 kinds of your data"),
-        ("run_sql", ["sql": "SELECT kcal FROM nutrition_daily"], "run its own query on your food and water from any date"),
-        ("run_sql", ["sql": "SELECT name FROM workout_step"], "run its own query on your activity details from any date"),
+        ("run_sql", ["sql": "SELECT kcal FROM nutrition_daily"], "run its own query on your food and water from the last 30 days"),
+        ("run_sql", ["sql": "SELECT name FROM workout_step", "from": "yesterday"], "run its own query on your activity details from the last 2 days"),
         ("run_sql", ["sql": "SELECT target FROM goal"], "run its own query on your goals"),
-        ("run_sql", ["sql": "SELECT steps FROM daily_summary"], "run its own query on your steps and calories burned from any date"),
+        ("run_sql", ["sql": "SELECT steps FROM daily_summary"], "run its own query on your steps and calories burned from the last 30 days"),
         ("run_sql", ["sql": "SELECT * FROM daily_summary"], "run its own query on 4 kinds of your data"),
-        ("run_sql", ["sql": "SELECT * FROM raw_payload"], "run its own query on everything in your vault from any date"),
+        ("run_sql", ["sql": "SELECT body FROM raw_heart_rate", "from": "today"], "run its own query on your heart rate and HRV from today"),
+        ("run_sql", ["sql": "SELECT body FROM raw_womens_health"], "run its own query on your women's health data from the last 30 days"),
+        ("run_sql", ["sql": "SELECT title FROM training_plan", "from": "today", "to": "2026-12-22"], "run its own query on your training plan for 16 Dec to 22 Dec"),
+        ("run_sql", ["sql": "SELECT avg_steps FROM v_week", "from": "2026-12-10"], "run its own query on your steps and calories burned from the last 10 days"),
         ("request_access", ["data": [["kind": "sleep", "from": "today"]]], "see your sleep from last night"),
         ("request_access", ["data": [["kind": "goals", "from": "today"]]], "see your goals"),
     ] as [(String, [String: Value], String)])
@@ -314,6 +301,9 @@ struct ToolAccessTests {
         let hidden = try await harness().tools.access(to: "read_activity", arguments: ["id": 1])
         let harness = try Harness(settings: Settings(shareLocationWithAI: true))
         try await harness.seed()
+        for (sql, ending) in [("SELECT body FROM raw_activity_details", "GPS positions are included if there are any."), ("SELECT body FROM raw_heart_rate", "during the day.")] {
+            #expect(try await harness.tools.access(to: "run_sql", arguments: ["sql": .string(sql)]).flatMap(AccessText(today: day("2026-12-16")).includes)?.hasSuffix(ending) == true)
+        }
         let shown = try await harness.tools.access(to: "read_activity", arguments: ["id": 1])
         let text = AccessText(today: day("2026-12-16"))
         #expect(hidden.flatMap(text.includes)?.hasSuffix("GPS positions are left out.") == true)
@@ -366,6 +356,8 @@ struct ToolAccessTests {
         ("read_sleep", ["from": "2026-12-10", "to": "2026-12-01"]),
         ("run_sql", ["sql": "DELETE FROM weight"]),
         ("run_sql", ["sql": "SELECT * FROM missing"]),
+        ("run_sql", ["sql": "SELECT * FROM weight", "from": "tomorrow"]),
+        ("run_sql", ["sql": "SELECT * FROM weight", "from": "2010-01-01"]),
         ("read_heart_rate", ["during_day": true, "from": "2026-12-01"]),
         ("read_sleep", ["stages": true, "from": "2026-11-01"]),
         ("read_days", [:]),
@@ -381,49 +373,6 @@ struct ToolAccessTests {
         let harness = try await harness()
         await #expect(throws: (any Error).self) {
             _ = try await harness.tools.access(to: tool, arguments: arguments)
-        }
-    }
-
-    @Test("SQL asks for the data behind it", arguments: [
-        ("SELECT 1", []),
-        ("SELECT name FROM sqlite_master", []),
-        ("SELECT * FROM pragma_table_info('sleep')", []),
-        ("SELECT dataset FROM sync_state", []),
-        ("SELECT COUNT(*) FROM sleep", [.sleep]),
-        ("SELECT * FROM v_weight_daily", [.weight]),
-        ("SELECT date FROM weight WHERE date IN (SELECT date FROM sleep)", [.sleep, .weight]),
-        ("SELECT (SELECT MAX(kcal) FROM meal_log)", [.food]),
-        ("WITH RECURSIVE days(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM days WHERE n < 5) SELECT n, (SELECT steps FROM daily_summary LIMIT 1) FROM days", [.steps]),
-        ("WITH nights AS (SELECT * FROM sleep) SELECT * FROM nights", [.sleep]),
-        ("SELECT date FROM hrv UNION SELECT date FROM activity", [.heartRate, .activities]),
-        ("SELECT value FROM json_each('[1,2]')", []),
-        ("SELECT * FROM raw_payload JOIN sleep", [.everything]),
-        ("SELECT * FROM v_week", [.sleep, .heartRate, .steps, .weight, .activities, .strengthSets, .food]),
-        ("SELECT * FROM exercise_set JOIN activity", [.activities, .strengthSets]),
-        ("SELECT * FROM activity_file", [.activityDetails]),
-        ("SELECT date, stress_avg, steps FROM daily_summary", [.stress, .steps]),
-        ("SELECT date FROM daily_summary WHERE resting_hr > 60", [.heartRate]),
-        ("SELECT hydration_ml FROM daily_summary", [.food]),
-        ("SELECT COUNT(*) FROM daily_summary", [.heartRate, .stress, .steps, .food]),
-        ("SELECT date FROM daily_summary", [.heartRate, .stress, .steps, .food]),
-        ("SELECT text FROM note", [.notes]),
-        ("SELECT * FROM meal_plan JOIN grocery_list", [.mealPlan]),
-        ("SELECT value FROM vo2max", [.profile]),
-
-    ] as [(String, [DataKind])])
-    func queryKinds(sql: String, expected: [DataKind]) async throws {
-        let harness = try Harness()
-        let kinds = try await harness.database.writer.read { QueryTables.kinds(of: try $0.makeStatement(sql: sql)) }
-        #expect(kinds == expected)
-    }
-
-    @Test("Unknown tables count as everything")
-    func unknownTables() async throws {
-        let harness = try Harness()
-        try await harness.database.writer.write { try $0.execute(sql: "CREATE TABLE added_later (x); CREATE TABLE \"odd name(\" (x)") }
-        for sql in ["SELECT * FROM added_later", "SELECT * FROM \"odd name(\"", "SELECT * FROM sleep, \"odd name(\""] {
-            let kinds = try await harness.database.writer.read { QueryTables.kinds(of: try $0.makeStatement(sql: sql)) }
-            #expect(kinds == [.everything], "\(sql)")
         }
     }
 

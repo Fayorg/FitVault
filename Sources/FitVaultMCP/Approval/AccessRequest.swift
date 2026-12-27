@@ -6,11 +6,6 @@ public struct OneActivity: Sendable, Hashable {
     let id: Int
     let name: String
     let date: CalendarDate
-    let showsLocation: Bool
-
-    func covers(_ other: OneActivity) -> Bool {
-        id == other.id && (showsLocation || !other.showsLocation)
-    }
 }
 
 public enum DataPeriod: Sendable, Hashable {
@@ -26,7 +21,7 @@ public enum DataPeriod: Sendable, Hashable {
         case (.days(let from, let to), .days(let otherFrom, let otherTo)):
             return from <= otherFrom && otherTo <= to
         case (.activity(let activity), .activity(let other)):
-            return activity.covers(other)
+            return activity.id == other.id
         case (.undated, _), (.days, _), (.activity, _):
             return false
         }
@@ -36,10 +31,12 @@ public enum DataPeriod: Sendable, Hashable {
 public struct DataNeed: Sendable, Hashable {
     public let kind: DataKind
     public let period: DataPeriod
+    let showsLocation: Bool
 
-    init(_ kind: DataKind, _ period: DataPeriod) {
+    init(_ kind: DataKind, _ period: DataPeriod, showsLocation: Bool = false) {
         self.kind = kind
         self.period = period
+        self.showsLocation = showsLocation
     }
 
     var activity: OneActivity? {
@@ -50,7 +47,7 @@ public struct DataNeed: Sendable, Hashable {
     }
 
     func covers(_ other: DataNeed) -> Bool {
-        kind.covers(other.kind) && period.covers(other.period)
+        kind.covers(other.kind) && period.covers(other.period) && (showsLocation || !other.showsLocation)
     }
 }
 
@@ -180,11 +177,10 @@ public struct AccessText: Sendable {
         guard case .read(let needs, _, _, nil) = request, let kind = needs.first?.kind, needs.allSatisfy({ $0.kind == kind }) else {
             return nil
         }
-        let activities = needs.compactMap(\.activity)
-        guard let includes = kind.includes, !activities.isEmpty else {
+        guard kind == .activityDetails, let includes = kind.includes else {
             return kind.includes
         }
-        return "\(includes) \(activities.contains(where: \.showsLocation) ? "GPS positions are included if there are any." : "GPS positions are left out.")"
+        return "\(includes) \(needs.contains(where: \.showsLocation) ? "GPS positions are included if there are any." : "GPS positions are left out.")"
     }
 
     public func lines(_ request: AccessRequest) -> [Line] {
@@ -200,11 +196,11 @@ public struct AccessText: Sendable {
             }
             let mixed = Set(needs.map(\.kind)).count > 1
             return needs.map { need in
-                guard let activity = need.activity else {
-                    return Line(text: need.kind.title, detail: period(need))
+                if !mixed, let activity = need.activity {
+                    return Line(text: "“\(activity.name)”", detail: period(need))
                 }
-                let details = "All details of “\(activity.name)”\(activity.showsLocation ? " with GPS positions" : "")"
-                return Line(text: mixed ? details : "“\(activity.name)”", detail: day(activity.date))
+                let title = need.activity.map { "All details of “\($0.name)”" } ?? need.kind.title
+                return Line(text: title + (need.showsLocation ? " with GPS positions" : ""), detail: period(need))
             }
         }
     }

@@ -10,8 +10,8 @@ enum ToolCatalog {
 
     static let fitSections = ActivityFITOptions.Section.allCases.map(\.rawValue)
 
-    static let from = Schema.date("First day, inclusive")
-    static let to = Schema.date("Last day, inclusive (default today)")
+    static let from = Schema.date("First day")
+    static let to = Schema.date("Last day (default today)")
 
     static let all: [Tool] = readTools + writeTools
 
@@ -22,7 +22,7 @@ enum ToolCatalog {
     static let requestAccess = Tool(
         name: "request_access",
         title: "Ask for access",
-        description: "Ask the user once for several kinds of data, before calling the tools that read them, so they see one question instead of one per tool. Ask only for what you need and for the shortest period. goals and profile have no dates. A night has the date it ended on, so last night is today. The details of an activity can't be asked for in advance: read_activity asks for each one.",
+        description: "Ask the user once for several kinds of data, before calling the tools that read them, so they see one question instead of one per tool. Keep it to what you need. goals and profile have no dates. A night has the date it ended on, so last night is today. read_activity asks for each activity itself.",
         inputSchema: Schema.object([
             "data": Schema.list(of: Schema.object([
                 "kind": Schema.choice(requestable, "Kind of data"),
@@ -105,14 +105,14 @@ enum ToolCatalog {
         Tool(
             name: "read_activity",
             title: "One activity",
-            description: "All details of one activity. The user is asked for each activity, so read only the ones you need. Garmin's summary and sets (with edits made in Garmin Connect), the workout, sets the user logged, and under recorded what the watch saved in its FIT file. The file gives summary, laps and sets by default; ask for more with sections. For the time series, add records or set max_points, from_s, to_s or fields. GPS positions are left out unless the user shares locations in FitVault Settings.",
+            description: "All details of one activity. The user is asked for each activity, so read only the ones you need. Garmin's summary and sets (with edits made in Garmin Connect), the workout, sets the user logged, and under recorded what the watch saved in its FIT file. For the time series, add records or set max_points, from_s, to_s or fields. GPS positions are left out unless the user shares locations in FitVault Settings.",
             inputSchema: Schema.object([
                 "id": Schema.integer("Activity id, from list_activities"),
                 "sections": Schema.list(of: Schema.choice(fitSections, "Section"), "Parts of the file to return (default summary, laps, sets)"),
                 "max_points": Schema.integer("Time-series points (default 150, at most 2000)"),
                 "from_s": Schema.number("Start of the time series, in seconds since the start"),
                 "to_s": Schema.number("End of the time series, in seconds since the start"),
-                "fields": Schema.list(of: Schema.string("Field"), "Time-series fields, e.g. heart_rate, speed_mps, altitude_m (default: all)"),
+                "fields": Schema.list(of: Schema.string("Field"), "Time-series fields, e.g. heart_rate, speed_mps (default: all)"),
             ], required: ["id"]),
             annotations: read
         ),
@@ -191,16 +191,18 @@ enum ToolCatalog {
         Tool(
             name: "describe_schema",
             title: "Describe schema",
-            description: "Tables, views and columns in the vault, with units. Use before run_sql.",
+            description: "The tables and columns run_sql can read, the kind of data each one asks for, and units. Use before run_sql.",
             inputSchema: Schema.object([:]),
             annotations: read
         ),
         Tool(
             name: "run_sql",
             title: "Run SQL",
-            description: "Run one read-only SQLite SELECT, only for questions the other tools can't answer. The user is asked for every kind of data the query touches, for any date, so name the columns you need. raw_payload (original Garmin JSON per dataset and day) asks for everything. Queries stop after 5 seconds.",
+            description: "Run one read-only SQLite SELECT, only for questions the other tools can't answer. It sees only the given days, and the user is asked for each kind of data it reads, so keep the period short and name the columns you need. Default: the last 30 days. Garmin's original JSON is in tables like raw_heart_rate. Stops after 5 seconds.",
             inputSchema: Schema.object([
-                "sql": Schema.string("A single SELECT or WITH … SELECT statement"),
+                "sql": Schema.string("One SELECT or WITH … SELECT"),
+                "from": from,
+                "to": to,
                 "limit": Schema.integer("Maximum rows (default 500, at most 2000)"),
             ], required: ["sql"]),
             annotations: read

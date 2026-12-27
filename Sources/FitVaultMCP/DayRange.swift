@@ -41,6 +41,8 @@ extension VaultTools {
             return try period(arguments, defaultDays: 7, maxDays: 366)
         case "read_weight", "read_strength":
             return try period(arguments, defaultDays: 30, maxDays: 3660)
+        case "run_sql":
+            return try period(arguments, defaultDays: 30, maxDays: 3660)
         case "list_activities", "read_notes":
             return try period(arguments, defaultDays: 30, maxDays: 36600)
         case "read_training_plan":

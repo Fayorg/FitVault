@@ -204,6 +204,8 @@ enum Schema {
 }
 
 enum Output {
+    static let longest = 50_000
+
     static func value(_ databaseValue: DatabaseValue) -> Value {
         switch databaseValue.storage {
         case .null:
@@ -213,9 +215,9 @@ enum Output {
         case .double(let number):
             return .double((number * 1000).rounded() / 1000)
         case .string(let text):
-            return .string(text)
+            return .string(text.utf8.count <= longest ? text : "<\(text.utf8.count) bytes>")
         case .blob(let data):
-            if data.count <= 50_000, let text = String(data: data, encoding: .utf8) {
+            if data.count <= longest, let text = String(data: data, encoding: .utf8) {
                 return .string(text)
             }
             return .string("<\(data.count) bytes>")

@@ -324,9 +324,11 @@ struct VaultToolsTests {
         #expect(object?["today"] as? String == "2026-12-16")
         #expect(object?["weekday"] as? String == "Wednesday")
         let schema = try await harness.call("describe_schema")
-        let objects = (schema.json as? [String: Any])?["objects"] as? [String: Any]
-        #expect(objects?["v_week"] != nil)
-        #expect(objects?["grdb_migrations"] == nil)
+        let tables = (schema.json as? [String: Any])?["tables"] as? [String: [String: Any]]
+        #expect(tables?["v_week"] != nil)
+        #expect(tables?["weight"]?["data"] as? [String] == ["weight"])
+        #expect((tables?["daily_summary"]?["columns"] as? [String: [String]])?["any"] == ["date TEXT", "includes_wellness INTEGER", "includes_activity INTEGER", "source TEXT"])
+        #expect(QueryTables.hidden.allSatisfy { tables?[$0] == nil })
         let data = try #require(object?["data"] as? [String: Any])
         #expect((data["weight"] as? [String: Any])?["days"] as? Int == 14)
         #expect((data["weight"] as? [String: Any])?["last"] as? String == "2026-12-16")
@@ -350,7 +352,7 @@ struct VaultToolsTests {
         }
         let schema = try await harness.call("describe_schema")
         let object = schema.json as? [String: Any]
-        #expect((object?["objects"] as? [String: Any])?["steps_interval"] != nil)
+        #expect((object?["tables"] as? [String: Any])?["steps_interval"] != nil)
         #expect((object?["notes"] as? [String: Any])?["steps_interval"] != nil)
         let overview = try await harness.call("vault_overview")
         let coverage = ((overview.json as? [String: Any])?["data"] as? [String: Any])?["steps_during_day"] as? [String: Any]
