@@ -44,10 +44,10 @@ public struct LoadedActivityFIT: Sendable {
 
 public struct ActivityFITLoader: Sendable {
     public let reader: any DatabaseReader
-    public let activities: URL
+    public let activities: ActivityFiles
     public let settings: @Sendable () -> Settings
 
-    public init(reader: any DatabaseReader, activities: URL, settings: @escaping @Sendable () -> Settings) {
+    public init(reader: any DatabaseReader, activities: ActivityFiles, settings: @escaping @Sendable () -> Settings) {
         self.reader = reader
         self.activities = activities
         self.settings = settings
@@ -81,8 +81,7 @@ public struct ActivityFITLoader: Sendable {
             throw ActivityFITError.notDownloaded(id)
         }
         let name = URL(fileURLWithPath: path).lastPathComponent
-        let url = activities.appendingPathComponent(name)
-        guard let data = try? Data(contentsOf: url) else {
+        guard let data = try? activities.read(id) else {
             throw ActivityFITError.missingOnDisk(id)
         }
         do {

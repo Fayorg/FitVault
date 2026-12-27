@@ -9,6 +9,8 @@ swift test
 
 The tests only use made-up data.
 
+The database can be encrypted for the [lock](security.md), so FitVault uses [SQLCipher](https://www.zetetic.net/sqlcipher/) instead of the SQLite in macOS. [GRDB](https://github.com/groue/GRDB.swift) needs a small change in its `Package.swift` for that, so FitVault uses the [fork made by the SQLCipher team](https://github.com/sqlcipher/GRDB.swift). It follows GRDB's releases with the same version numbers.
+
 The app is an Xcode project made with [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
@@ -24,6 +26,8 @@ CODE_SIGN_STYLE = Automatic
 CODE_SIGN_IDENTITY = Apple Development
 DEVELOPMENT_TEAM = YOURTEAMID
 ```
+
+Without a team, only Debug builds run. A Release build refuses to load its frameworks when they aren't signed by the same team.
 
 ## Releases
 

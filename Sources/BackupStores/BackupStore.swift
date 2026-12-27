@@ -77,6 +77,7 @@ public protocol SecretStore: Sendable {
     func read(_ account: String) throws -> String?
     func write(_ value: String, account: String, label: String) throws
     func delete(_ account: String) throws
+    func accounts(_ prefix: String) throws -> [String]
 }
 
 public final class MemorySecretStore: SecretStore, @unchecked Sendable {
@@ -89,6 +90,10 @@ public final class MemorySecretStore: SecretStore, @unchecked Sendable {
 
     public var accounts: [String] {
         lock.withLock { values.keys.sorted() }
+    }
+
+    public func accounts(_ prefix: String) -> [String] {
+        accounts.filter { $0.hasPrefix(prefix) }
     }
 
     public func read(_ account: String) throws -> String? {

@@ -102,18 +102,8 @@ struct ApprovalBookTests {
 @MainActor
 @Suite("Asking the user")
 struct ApprovalDeskTests {
-    static let long = Duration.seconds(20)
+    static let long = Duration.ample
     static let short = Duration.milliseconds(80)
-
-    func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<400 {
-            if condition() {
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return condition()
-    }
 
     func ask(_ desk: ApprovalDesk, _ request: AccessRequest, from caller: Caller = claude, shows count: Int) async -> Task<ApprovalDesk.Answer, Never> {
         let call = Task { await desk.ask(request, from: caller) }

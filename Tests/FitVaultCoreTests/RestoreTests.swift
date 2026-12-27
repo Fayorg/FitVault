@@ -104,7 +104,7 @@ struct RestoreTests {
         try await old.seed()
         try old.addRemote(encrypted: true)
         let key = BackupKey.random()
-        try old.encryption.turnOn(key, passphrase: "correct horse battery")
+        try old.encryption.turnOn(key, password: .password("correct horse battery"))
         try old.vault.updateSettings { $0.syncIntervalHours = 7 }
         _ = try await old.runner.run(["nas"])
 
@@ -208,7 +208,7 @@ struct RestoreTests {
         let bench = try BackupBench()
         try await bench.seed()
         if encrypted {
-            try bench.encryption.turnOn(.random(), passphrase: "correct horse battery")
+            try bench.encryption.turnOn(.random(), password: .password("correct horse battery"))
         }
         let file = bench.remote.appendingPathComponent("My copy.fitvault")
         try await bench.runner.saveCopy(to: file, encrypted: encrypted)

@@ -83,7 +83,9 @@ struct MenuView: View {
     var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if model.needsOnboarding {
+            if model.isLocked {
+                lockedCard
+            } else if model.needsOnboarding {
                 setupCard
             } else {
                 if model.syncing {
@@ -116,8 +118,8 @@ struct MenuView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("FitVault")
                     .font(.system(size: 15, weight: .semibold))
-                if model.needsOnboarding {
-                    Text("Not set up yet")
+                if model.isLocked || model.needsOnboarding {
+                    Text(model.isLocked ? "Locked" : "Not set up yet")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 } else {
@@ -176,7 +178,7 @@ struct MenuView: View {
         }
         .buttonStyle(CircleButtonStyle())
         .keyboardShortcut("r")
-        .disabled(model.needsOnboarding)
+        .disabled(model.isLocked || model.needsOnboarding)
         .help(model.syncing ? "Stop sync" : "Sync now")
         .accessibilityLabel(model.syncing ? "Stop sync" : "Sync now")
     }
@@ -238,6 +240,28 @@ struct MenuView: View {
             return .orange
         }
         return model.lastSyncAt == nil ? .gray : .green
+    }
+
+    var lockedCard: some View {
+        MenuCard {
+            VStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    IconTile(symbol: "lock.fill", color: .blue, size: 36)
+                    Text("FitVault can't sync or answer AI apps until you unlock it.")
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                if let error = model.lastError {
+                    Text(error)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.statusWarning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                UnlockButton()
+                    .controlSize(.large)
+            }
+        }
     }
 
     var setupCard: some View {

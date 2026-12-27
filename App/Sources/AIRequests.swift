@@ -12,6 +12,7 @@ final class AIRequests {
     private(set) var problem: String?
     private(set) var appsToRestart: [String] = []
 
+    @ObservationIgnored var confirm: (ApprovalQuestion) async -> Bool = { _ in true }
     @ObservationIgnored private var listener: AppListener?
     @ObservationIgnored private var panel: ApprovalPanel?
 
@@ -19,7 +20,13 @@ final class AIRequests {
         !desk.pending.isEmpty
     }
 
-    func start(vault: Vault, isRestoring: @escaping @MainActor () -> Bool, save: @escaping @MainActor ([AIPermission]) -> Void) {
+    func start(
+        vault: Vault,
+        door: UnlockDesk,
+        busy: @escaping @MainActor () -> String?,
+        save: @escaping @MainActor ([AIPermission]) -> Void,
+        finished: @escaping @MainActor () async -> Void
+    ) {
         guard listener == nil else {
             return
         }
@@ -27,11 +34,19 @@ final class AIRequests {
         desk.pendingChanged = { [weak self] in
             self?.showQuestions()
         }
-        let guarded = GuardedVault(desk: desk, vault: vault)
+        let guarded = GuardedVault(desk: desk, vault: vault, door: door)
         do {
-            listener = try AppListener(at: vault.paths.aiSocket) { request, pid in
-                guard await !isRestoring() else {
-                    return .failure("FitVault is restoring a backup. Try again in a few minutes.")
+            listener = try AppListener(at: vault.paths.aiSocket) { command, request, pid, print in
+                if let reason = await busy() {
+                    print(.problem(reason))
+                    return 1
+                }
+                let code = await guarded.run(command, from: Caller(client: request.client, pid: pid), print: print)
+                await finished()
+                return code
+            } handler: { request, pid in
+                if let reason = await busy() {
+                    return .failure(reason)
                 }
                 return await guarded.handle(request, from: Caller(client: request.client, pid: pid))
             }
@@ -59,7 +74,7 @@ final class AIRequests {
             panel?.orderOut(nil)
             return
         }
-        let panel = panel ?? ApprovalPanel(desk: desk)
+        let panel = panel ?? ApprovalPanel(desk: desk, confirm: confirm)
         self.panel = panel
         panel.present()
     }

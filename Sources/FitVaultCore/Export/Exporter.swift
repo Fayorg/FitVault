@@ -62,12 +62,14 @@ public struct ExportResult: Sendable {
 public struct Exporter: Sendable {
     public let database: AppDatabase
     public let paths: Paths
+    let files: ActivityFiles
     let timeZone: TimeZone
     let clock: @Sendable () -> Date
 
-    public init(database: AppDatabase, paths: Paths, timeZone: TimeZone = .current, clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(database: AppDatabase, paths: Paths, files: ActivityFiles? = nil, timeZone: TimeZone = .current, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.database = database
         self.paths = paths
+        self.files = files ?? ActivityFiles(folder: paths.activities)
         self.timeZone = timeZone
         self.clock = clock
     }
@@ -76,14 +78,18 @@ public struct Exporter: Sendable {
         CalendarDate(clock(), in: timeZone)
     }
 
-    public func defaultDestination(for format: ExportFormat, from: CalendarDate?, to: CalendarDate?) -> URL {
+    public static func fileName(for format: ExportFormat, from: CalendarDate?, to: CalendarDate?, today: CalendarDate = .today()) -> String {
         var name = "fitvault-\(format.rawValue)"
         if format.supportsDateRange, from != nil || to != nil {
             name += "-\(from?.description ?? "start")_\((to ?? today).description)"
         } else {
             name += "-\(today)"
         }
-        return paths.exports.appendingPathComponent(name).appendingPathExtension(format.fileExtension)
+        return "\(name).\(format.fileExtension)"
+    }
+
+    public func defaultDestination(for format: ExportFormat, from: CalendarDate?, to: CalendarDate?) -> URL {
+        paths.exports.appendingPathComponent(Self.fileName(for: format, from: from, to: to, today: today))
     }
 
     public func export(_ format: ExportFormat, from: CalendarDate? = nil, to: CalendarDate? = nil, destination: URL? = nil, overwrite: Bool = true) async throws -> ExportResult {
@@ -289,29 +295,28 @@ public struct Exporter: Sendable {
 
     func exportSQLite(to url: URL) async throws -> Int {
         try? FileManager.default.removeItem(at: url)
-        try await database.writer.vacuum(into: url.path)
+        try await database.writer.writeCopy(to: url, key: nil)
         return 1
     }
 
     func exportFIT(_ range: DateRange, to url: URL) async throws -> Int {
         let directory = try Archive.temporaryDirectory(named: url.deletingPathExtension().lastPathComponent)
         defer { Archive.cleanUp(directory) }
-        let files = try await database.writer.read { db in
+        let stored = try await database.writer.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT f.activity_id, f.path, a.date, a.type_key FROM activity_file f JOIN activity a ON a.id = f.activity_id
+                SELECT f.activity_id, a.date, a.type_key FROM activity_file f JOIN activity a ON a.id = f.activity_id
                 WHERE a.date BETWEEN :from AND :to ORDER BY a.start_local
-                """, arguments: range.arguments).map { row -> (Int, String, String, String) in
-                (row["activity_id"], row["path"], row["date"] ?? "unknown", row["type_key"] ?? "activity")
+                """, arguments: range.arguments).map { row -> (Int, String, String) in
+                (row["activity_id"], row["date"] ?? "unknown", row["type_key"] ?? "activity")
             }
         }
         var count = 0
-        for (id, path, date, type) in files {
-            let source = paths.activities.appendingPathComponent(path)
-            guard FileManager.default.fileExists(atPath: source.path) else {
+        for (id, date, type) in stored {
+            guard FileManager.default.fileExists(atPath: self.files.url(id).path) else {
                 continue
             }
             let name = "\(date)_\(Self.safeName(type))_\(id).zip"
-            try FileManager.default.copyItem(at: source, to: directory.appendingPathComponent(name))
+            try self.files.read(id).write(to: directory.appendingPathComponent(name))
             count += 1
         }
         try Archive.zip(directory: directory, to: url)

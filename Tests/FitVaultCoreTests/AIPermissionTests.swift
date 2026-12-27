@@ -38,6 +38,15 @@ struct AIPermissionTests {
         #expect(restored.aiAskingSince == here.aiAskingSince)
     }
 
+    @Test("Touch ID for each Allow is off at first, and a backup can't change it")
+    func confirming() throws {
+        #expect(!Settings().confirmsAllow)
+        let here = Settings(confirmsAllow: true)
+        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(here)).confirmsAllow)
+        #expect(here.restoring(Settings()).confirmsAllow)
+        #expect(!Settings().restoring(here).confirmsAllow)
+    }
+
     @Test("The socket sits in the data folder, or in a private folder when the path is too long")
     func socket() {
         let short = Paths(root: URL(fileURLWithPath: "/Users/a/FitVault", isDirectory: true))

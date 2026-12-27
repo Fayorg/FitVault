@@ -4,14 +4,12 @@ import GarminPersonalAPI
 import MCP
 
 public actor ToolRunner {
-    public typealias Launcher = @Sendable () throws -> Void
-
     private let vault: Vault
-    private let launch: Launcher?
+    private let launch: AppClient.Launcher?
     private let launchTimeout: Duration
     private var tools: VaultTools?
 
-    public init(vault: Vault, launchTimeout: Duration = .seconds(20), launch: Launcher? = nil) {
+    public init(vault: Vault, launchTimeout: Duration = .seconds(20), launch: AppClient.Launcher? = nil) {
         self.vault = vault
         self.launchTimeout = launchTimeout
         self.launch = launch
@@ -52,7 +50,7 @@ public actor ToolRunner {
             return try await directly(tools)
         }
         do {
-            return try await askApp(request)
+            return try await AppClient.send(request, to: vault.paths.aiSocket, launch: launch, timeout: launchTimeout)
         } catch AppSocketError.disconnected {
             try Task.checkCancellation()
             return .failure("FitVault closed before it answered. Try again.")
@@ -69,27 +67,6 @@ public actor ToolRunner {
         tools = opened
         return opened
     }
-
-    private func askApp(_ request: AppRequest) async throws -> ToolAnswer {
-        let socket = vault.paths.aiSocket
-        do {
-            return try await AppClient.send(request, to: socket)
-        } catch AppSocketError.notListening {
-            guard let launch, (try? launch()) != nil else {
-                throw AppSocketError.notListening
-            }
-        }
-        let deadline = ContinuousClock.now + launchTimeout
-        while ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(250))
-            do {
-                return try await AppClient.send(request, to: socket)
-            } catch AppSocketError.notListening {
-                continue
-            }
-        }
-        throw AppSocketError.notListening
-    }
 }
 
 public enum FitVaultApp {
@@ -105,7 +82,7 @@ public enum FitVaultApp {
         return bundle
     }
 
-    public static func launcher(for bundle: URL?, paths: Paths) -> ToolRunner.Launcher? {
+    public static func launcher(for bundle: URL?, paths: Paths) -> AppClient.Launcher? {
         guard let bundle else {
             return nil
         }

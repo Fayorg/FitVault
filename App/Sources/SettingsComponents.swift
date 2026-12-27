@@ -76,6 +76,22 @@ extension SettingsRow where Leading == EmptyView {
     }
 }
 
+struct SheetTitle: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct ExpandingRow<Content: View>: View {
     let title: String
     var value: String?

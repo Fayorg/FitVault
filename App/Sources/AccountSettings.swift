@@ -86,7 +86,7 @@ struct KeySection: View {
                     }
             }
         } footer: {
-            SettingsNote("FitVault downloads your data with this key. It stays in your Keychain and only goes to Garmin.")
+            SettingsNote("FitVault downloads your data with this key. It stays in your \(model.vault.lock.isOn ? "locked vault" : "Keychain") and only goes to Garmin.")
         }
         .onAppear {
             if let date = model.settings.apiKeyExpiry {

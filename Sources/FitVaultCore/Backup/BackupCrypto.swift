@@ -20,8 +20,16 @@ public struct BackupKeyHeader: Codable, Sendable, Hashable {
     public var format: Int
     public var keyID: String
     public var passphrase: PassphraseLock
+    public var wordsOnly: Bool?
+
+    public var hasPassword: Bool {
+        wordsOnly != true
+    }
 
     public func unlock(passphrase text: String) throws -> BackupKey {
+        guard hasPassword else {
+            throw BackupError.wordsOnly
+        }
         guard format == 1, passphrase.method == Self.method, Self.allowedIterations.contains(passphrase.iterations) else {
             throw BackupError.newerVersion(nil)
         }
@@ -121,6 +129,18 @@ public struct BackupKey: Sendable, Hashable {
     }
 }
 
+extension BackupKey {
+    func header(for password: LockPassword, iterations: Int) throws -> BackupKeyHeader {
+        switch password {
+        case .password(let text):
+            return try locked(with: text, iterations: iterations)
+        case .pin:
+            let unused = BackupKeyHeader.PassphraseLock(method: BackupKeyHeader.method, iterations: iterations, salt: SymmetricKey(size: .bits256).data, wrapped: SymmetricKey(size: .init(bitCount: (Self.secretLength + 8) * 8)).data)
+            return BackupKeyHeader(format: 1, keyID: id, passphrase: unused, wordsOnly: true)
+        }
+    }
+}
+
 enum BackupCrypto {
     static let magic = Data("AEA1".utf8)
 
@@ -135,6 +155,31 @@ enum BackupCrypto {
     }
 
     static func encrypt(_ file: URL, to target: URL, key: BackupKey, header: BackupKeyHeader) throws {
+        let source = try reading(file)
+        defer { try? source.close() }
+        try encrypt(to: target, key: key, header: header) { stream in
+            _ = try ArchiveByteStream.process(readingFrom: source, writingTo: stream)
+        }
+    }
+
+    static func encrypt(_ data: Data, to target: URL, key: BackupKey, header: BackupKeyHeader) throws {
+        try encrypt(to: target, key: key, header: header) { try write(data, to: $0) }
+    }
+
+    static func write(_ data: Data, to stream: ArchiveByteStream) throws {
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = try stream.write(from: UnsafeRawBufferPointer(rebasing: bytes[offset...]))
+                guard count > 0 else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                offset += count
+            }
+        }
+    }
+
+    static func encrypt(to target: URL, key: BackupKey, header: BackupKeyHeader, contents: (ArchiveByteStream) throws -> Void) throws {
         guard header.keyID == key.id else {
             throw BackupError.keyMissing
         }
@@ -143,16 +188,40 @@ enum BackupCrypto {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         context.authData = try encoder.encode(header)
-        let source = try reading(file)
-        defer { try? source.close() }
         guard let sink = ArchiveByteStream.fileStream(path: FilePath(target.path), mode: .writeOnly, options: [.create, .truncate], permissions: FilePermissions(rawValue: 0o600)),
               let stream = ArchiveByteStream.encryptionStream(writingTo: sink, encryptionContext: context)
         else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: target.path])
         }
-        _ = try ArchiveByteStream.process(readingFrom: source, writingTo: stream)
+        try contents(stream)
         try stream.close()
         try sink.close()
+    }
+
+    static func decrypt(_ file: URL, key: BackupKey) throws -> Data {
+        let source = try reading(file)
+        defer { try? source.close() }
+        guard let context = ArchiveEncryptionContext(from: source) else {
+            throw BackupError.damaged("it can't be read")
+        }
+        do {
+            try context.setSymmetricKey(key.vaultKey)
+            guard let stream = ArchiveByteStream.decryptionStream(readingFrom: source, encryptionContext: context) else {
+                throw BackupError.damaged("it was changed or cut off")
+            }
+            defer { try? stream.close() }
+            var result = Data()
+            var chunk = [UInt8](repeating: 0, count: 1 << 20)
+            while true {
+                let count = try chunk.withUnsafeMutableBytes { try stream.read(into: $0) }
+                guard count > 0 else {
+                    return result
+                }
+                result.append(contentsOf: chunk[0..<count])
+            }
+        } catch {
+            throw BackupError.damaged("it was changed or cut off")
+        }
     }
 
     static func header(of file: URL) throws -> BackupKeyHeader {
@@ -215,6 +284,10 @@ public struct KeychainSecretStore: SecretStore {
     public func delete(_ account: String) throws {
         try Keychain.delete(account: account)
     }
+
+    public func accounts(_ prefix: String) throws -> [String] {
+        try Keychain.accounts(prefix: prefix)
+    }
 }
 
 public struct BackupKeyring: Sendable {
@@ -237,7 +310,11 @@ public struct BackupKeyring: Sendable {
         return key
     }
 
+    static func text(_ key: BackupKey) -> String {
+        key.secret.base64EncodedString()
+    }
+
     public func save(_ key: BackupKey) throws {
-        try secrets.write(key.secret.base64EncodedString(), account: Self.account(key.id), label: "FitVault backup encryption key")
+        try secrets.write(Self.text(key), account: Self.account(key.id), label: "FitVault backup encryption key")
     }
 }

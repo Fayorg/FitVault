@@ -9,7 +9,7 @@ public struct BackupConnector: BackupConnecting {
     let paths: Paths
     let secrets: any SecretStore
 
-    public init(paths: Paths, secrets: any SecretStore = KeychainSecretStore()) {
+    public init(paths: Paths, secrets: any SecretStore) {
         self.paths = paths
         self.secrets = secrets
     }

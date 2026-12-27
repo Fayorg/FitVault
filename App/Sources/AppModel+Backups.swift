@@ -22,7 +22,7 @@ extension AppModel {
     }
 
     func backUpIfDue() async {
-        guard !needsOnboarding, !syncing, !backingUp, !restoringBackup else {
+        guard !isLocked, !needsOnboarding, !syncing, !backingUp, !restoringBackup, lockStep == nil else {
             return
         }
         reloadSettings()
@@ -35,7 +35,7 @@ extension AppModel {
     }
 
     func backUp(_ places: [String]? = nil) async {
-        guard !backingUp, !restoringBackup else {
+        guard !backingUp, !restoringBackup, lockStep == nil else {
             return
         }
         reloadSettings()

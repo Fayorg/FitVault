@@ -14,6 +14,16 @@ struct ExportView: View {
     @State private var message: String?
 
     var body: some View {
+        if model.isLocked {
+            LockedView()
+                .frame(width: 440)
+                .bringToFront()
+        } else {
+            form
+        }
+    }
+
+    var form: some View {
         Form {
             Picker("Format", selection: $format) {
                 ForEach(ExportFormat.allCases, id: \.self) { format in
@@ -63,7 +73,7 @@ struct ExportView: View {
         guard let database = model.database else {
             return
         }
-        let exporter = Exporter(database: database, paths: model.vault.paths)
+        let exporter = model.vault.exporter(database)
         let (start, end) = range
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exporter.defaultDestination(for: format, from: start, to: end).lastPathComponent

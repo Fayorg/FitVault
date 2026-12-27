@@ -32,6 +32,10 @@ public struct Paths: Sendable, Hashable {
     public var backupLock: URL { root.appendingPathComponent("backup.lock") }
     public var backupState: URL { root.appendingPathComponent("backup-state.json") }
     public var apiKeyFile: URL { root.appendingPathComponent("api-key") }
+    public var lockFile: URL { root.appendingPathComponent("lock.json") }
+    var sealedSettings: URL { root.appendingPathComponent("settings.sealed") }
+    var sealedSecrets: URL { root.appendingPathComponent("secrets.sealed") }
+    var lockSwitch: URL { root.appendingPathComponent("lock-switch", isDirectory: true) }
 
     static let socketPathLimit = 103
 

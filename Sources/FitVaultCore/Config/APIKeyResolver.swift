@@ -1,3 +1,4 @@
+import BackupStores
 import Foundation
 import GarminPersonalAPI
 import Security
@@ -5,6 +6,7 @@ import Security
 public enum Keychain {
     public static let service = Paths.bundleIdentifier
     public static let apiKeyAccount = "garmin-personal-api-key"
+    static let apiKeyLabel = "FitVault Garmin Personal API key"
 
     public static func read(account: String, service: String = Keychain.service) throws -> String? {
         let query: [String: Any] = [
@@ -98,45 +100,37 @@ public struct KeychainError: Error, LocalizedError, CustomStringConvertible {
     }
 }
 
-public struct KeychainAPIKeyProvider: APIKeyProvider {
-    public init() {}
-
-    public func apiKey() async throws -> String? {
-        guard let value = try Keychain.read(account: Keychain.apiKeyAccount)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !value.isEmpty
-        else {
-            return nil
-        }
-        return value
-    }
-}
-
 public enum APIKeySource: String, Sendable {
     case explicitFile = "key file"
     case environment = "GARMIN_PERSONAL_API_KEY"
     case keychain = "Keychain"
+    case vault = "locked vault"
     case garminConfigFile = "~/.config/garmin/connect-personal-api-key"
 }
 
 public struct APIKeyResolver: Sendable {
     public var explicitFile: URL?
-    public var includeKeychain: Bool
+    let secrets: any SecretStore
+    let isLocked: Bool
 
-    public init(explicitFile: URL? = nil, includeKeychain: Bool = true) {
+    init(explicitFile: URL? = nil, secrets: any SecretStore, isLocked: Bool = false) {
         self.explicitFile = explicitFile
-        self.includeKeychain = includeKeychain
+        self.secrets = secrets
+        self.isLocked = isLocked
     }
 
     public var providers: [(APIKeySource, any APIKeyProvider)] {
-        var list: [(APIKeySource, any APIKeyProvider)] = []
+        guard !isLocked else {
+            return [(.vault, VaultAPIKeyProvider(secrets: secrets))]
+        }
+        var list: [(APIKeySource, any APIKeyProvider)] = [
+            (.environment, EnvironmentAPIKeyProvider()),
+            (.keychain, VaultAPIKeyProvider(secrets: secrets)),
+            (.garminConfigFile, FileAPIKeyProvider()),
+        ]
         if let explicitFile {
-            list.append((.explicitFile, FileAPIKeyProvider(url: explicitFile)))
+            list.insert((.explicitFile, FileAPIKeyProvider(url: explicitFile)), at: 0)
         }
-        list.append((.environment, EnvironmentAPIKeyProvider()))
-        if includeKeychain {
-            list.append((.keychain, KeychainAPIKeyProvider()))
-        }
-        list.append((.garminConfigFile, FileAPIKeyProvider()))
         return list
     }
 

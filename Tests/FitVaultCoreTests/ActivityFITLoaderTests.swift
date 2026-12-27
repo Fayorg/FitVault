@@ -48,7 +48,7 @@ struct FITVault {
     }
 
     func loader(settings: Settings = Settings()) -> ActivityFITLoader {
-        ActivityFITLoader(reader: database.writer, activities: activities) { settings }
+        ActivityFITLoader(reader: database.writer, activities: ActivityFiles(folder: activities)) { settings }
     }
 
     func cleanUp() {

@@ -20,6 +20,7 @@ final class RestoreSession {
     var origin: RestoreOrigin?
     var unlocking = false
     var unlockMessage: String?
+    var hasPassword = true
 
     private var opened: OpenedBackup?
     private var task: Task<Void, Never>?
@@ -84,7 +85,8 @@ final class RestoreSession {
 
     private func show(_ error: any Error) {
         switch error {
-        case BackupError.locked:
+        case BackupError.locked(let header):
+            hasPassword = header.hasPassword
             phase = .locked
         case BackupError.wrongPassphrase, BackupError.wrongWords, is RecoveryWordsError:
             unlockMessage = error.localizedDescription
@@ -176,6 +178,16 @@ struct RestoreView: View {
     }
 
     var body: some View {
+        if model.isLocked {
+            LockedView()
+                .frame(width: 720, height: 470)
+                .bringToFront()
+        } else {
+            content
+        }
+    }
+
+    var content: some View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 230)
@@ -285,8 +297,8 @@ struct RestoreView: View {
             progress("Opening and checking…", fraction)
         case .locked:
             VStack(alignment: .leading, spacing: 16) {
-                SheetTitle(title: "This backup is encrypted", text: "Enter the passphrase you chose, or your 12 recovery words.")
-                UnlockFields(working: session.unlocking, message: session.unlockMessage, button: "Open") { unlock in
+                SheetTitle(title: "This backup is encrypted", text: session.hasPassword ? "Enter your FitVault password, or your 12 recovery words." : "It was made with a PIN, so it opens with your 12 recovery words.")
+                UnlockFields(working: session.unlocking, message: session.unlockMessage, button: "Open", hasPassword: session.hasPassword) { unlock in
                     if let origin = session.origin {
                         session.open(origin, model: model, unlock: unlock)
                     }

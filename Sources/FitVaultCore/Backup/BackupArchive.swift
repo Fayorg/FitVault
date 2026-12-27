@@ -128,16 +128,55 @@ struct WorkFolder {
 }
 
 struct BackupPackage: Sendable {
+    enum Contents: Sendable {
+        case file(URL)
+        case memory(parts: [Part], activityFiles: ActivityFiles?)
+    }
+
+    struct Part: Sendable {
+        let name: String
+        let data: Data
+    }
+
     let folder: WorkFolder
     let manifest: BackupManifest
-    let file: URL
+    let contents: Contents
+
+    func readable() throws -> URL {
+        guard case .file(let file) = contents else {
+            throw BackupError.encryptionNotSetUp
+        }
+        return file
+    }
 
     func encrypted(key: BackupKey, header: BackupKeyHeader) throws -> URL {
         let target = folder.file("backup-encrypted" + BackupName.suffix)
-        if !FileManager.default.fileExists(atPath: target.path) {
-            try BackupCrypto.encrypt(file, to: target, key: key, header: header)
+        guard !FileManager.default.fileExists(atPath: target.path) else {
+            return target
         }
-        return target
+        do {
+            switch contents {
+            case .file(let file):
+                try BackupCrypto.encrypt(file, to: target, key: key, header: header)
+            case .memory(let parts, let activityFiles):
+                try BackupCrypto.encrypt(to: target, key: key, header: header) { stream in
+                    var zip = ZipWriter { try BackupCrypto.write($0, to: stream) }
+                    for part in parts {
+                        try zip.add(part.name, part.data)
+                    }
+                    if let activityFiles {
+                        for file in manifest.activityFiles {
+                            try zip.add("\(BackupArchive.files)/\(file.storedName(key: nil))", activityFiles.read(file.id))
+                        }
+                    }
+                    try zip.finish()
+                }
+            }
+            return target
+        } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
     }
 }
 
@@ -153,14 +192,24 @@ enum BackupArchive {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
     }
 
+    static func open(_ file: URL, key: VaultKey? = nil) throws -> DatabaseQueue {
+        do {
+            return try DatabaseQueue(path: file.path, configuration: Configuration(key: key, readonly: true))
+        } catch let error as DatabaseError {
+            throw BackupError.integrityCheckFailed(error.message ?? "the database can't be read")
+        }
+    }
+
     static func check(_ file: URL) throws {
-        var configuration = Configuration()
-        configuration.readonly = true
+        let queue = try open(file)
+        defer { try? queue.close() }
+        try check(queue)
+    }
+
+    static func check(_ queue: DatabaseQueue) throws {
         let result: [String]
         do {
-            let queue = try DatabaseQueue(path: file.path, configuration: configuration)
             result = try queue.read { try String.fetchAll($0, sql: "PRAGMA quick_check") }
-            try queue.close()
         } catch let error as DatabaseError {
             throw BackupError.integrityCheckFailed(error.message ?? "the database can't be read")
         }
@@ -169,12 +218,8 @@ enum BackupArchive {
         }
     }
 
-    static func describe(_ file: URL, id: String = UUID().uuidString.lowercased(), date: Date, mac: String, parts: [BackupManifest.Part], activityFiles: [BackupManifest.ActivityFile]) throws -> BackupManifest {
-        var configuration = Configuration()
-        configuration.readonly = true
-        let queue = try DatabaseQueue(path: file.path, configuration: configuration)
-        defer { try? queue.close() }
-        return try queue.read { db in
+    static func describe(_ queue: DatabaseQueue, id: String = UUID().uuidString.lowercased(), date: Date, mac: String, parts: [BackupManifest.Part], activityFiles: [BackupManifest.ActivityFile]) throws -> BackupManifest {
+        try queue.read { db in
             var rows: [String: Int] = [:]
             for table in Set(countedTables) where try db.tableExists(table) {
                 rows[table] = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table)") ?? 0
@@ -197,27 +242,50 @@ enum BackupArchive {
         }
     }
 
-    static func activityFiles(in paths: Paths) throws -> [BackupManifest.ActivityFile] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: paths.activities, includingPropertiesForKeys: nil)) ?? []
-        return try urls.compactMap { url -> BackupManifest.ActivityFile? in
-            guard url.pathExtension == "zip", let id = Int(url.deletingPathExtension().lastPathComponent) else {
-                return nil
+    static func activityFiles(in files: ActivityFiles) throws -> [BackupManifest.ActivityFile] {
+        try files.ids.map { id in
+            guard files.lock?.isOn == true else {
+                return BackupManifest.ActivityFile(id: id, bytes: size(files.url(id)), sha256: try FileDigest.hex(files.url(id)))
             }
-            return BackupManifest.ActivityFile(id: id, bytes: size(url), sha256: try FileDigest.hex(url))
+            let data = try files.read(id)
+            return BackupManifest.ActivityFile(id: id, bytes: Int64(data.count), sha256: sha256Hex(data))
         }
-        .sorted { $0.id < $1.id }
     }
 
-    static func make(database: AppDatabase, paths: Paths, settings: Settings, date: Date, mac: String, embedsActivityFiles: Bool = false) async throws -> BackupPackage {
+    static func make(database: AppDatabase, files: ActivityFiles, settings: Settings, date: Date, mac: String, embedsActivityFiles: Bool = false) async throws -> BackupPackage {
         let folder = try WorkFolder()
         do {
+            if files.lock?.isOn == true {
+                let image = try await database.writer.writeWithoutTransaction { try $0.plainImage() }
+                return try package(image, settings: settings, files: files, embedsActivityFiles: embedsActivityFiles, date: date, mac: mac, in: folder)
+            }
             let copy = folder.file("snapshot.sqlite")
             try await database.writer.vacuum(into: copy.path)
-            return try package(copy, settings: settings, activityFiles: activityFiles(in: paths), sources: embedsActivityFiles ? paths.activities : nil, date: date, mac: mac, in: folder)
+            return try package(copy, settings: settings, activityFiles: activityFiles(in: files), sources: embedsActivityFiles ? files.folder : nil, date: date, mac: mac, in: folder)
         } catch {
             folder.remove()
             throw error
         }
+    }
+
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
+    }
+
+    static func package(_ image: Data, settings: Settings, files: ActivityFiles, embedsActivityFiles: Bool, date: Date, mac: String, in folder: WorkFolder) throws -> BackupPackage {
+        let queue = try DatabaseQueue.inMemory(image: image)
+        defer { try? queue.close() }
+        try check(queue)
+        var parts = [
+            BackupPackage.Part(name: database, data: image),
+            BackupPackage.Part(name: self.settings, data: try encoder.encode(settings.withoutThisMac())),
+        ]
+        let described = parts.map { BackupManifest.Part(name: $0.name, bytes: Int64($0.data.count), sha256: sha256Hex($0.data)) }
+        let manifest = try describe(queue, date: date, mac: mac, parts: described, activityFiles: activityFiles(in: files))
+        parts.append(BackupPackage.Part(name: self.manifest, data: try encoder.encode(manifest)))
+        return BackupPackage(folder: folder, manifest: manifest, contents: .memory(parts: parts, activityFiles: embedsActivityFiles ? files : nil))
     }
 
     static func package(_ copy: URL, settings: Settings?, activityFiles: [BackupManifest.ActivityFile], sources: URL?, date: Date, mac: String, in folder: WorkFolder) throws -> BackupPackage {
@@ -228,8 +296,6 @@ enum BackupArchive {
         try manager.createDirectory(at: contents, withIntermediateDirectories: true)
         try manager.moveItem(at: copy, to: contents.appendingPathComponent(database))
         var names = [database]
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let settings {
             try encoder.encode(settings.withoutThisMac()).write(to: contents.appendingPathComponent(self.settings))
             names.append(self.settings)
@@ -238,7 +304,9 @@ enum BackupArchive {
             let file = contents.appendingPathComponent(name)
             return BackupManifest.Part(name: name, bytes: size(file), sha256: try FileDigest.hex(file))
         }
-        let manifest = try describe(contents.appendingPathComponent(database), date: date, mac: mac, parts: parts, activityFiles: activityFiles)
+        let queue = try open(contents.appendingPathComponent(database))
+        defer { try? queue.close() }
+        let manifest = try describe(queue, date: date, mac: mac, parts: parts, activityFiles: activityFiles)
         try encoder.encode(manifest).write(to: contents.appendingPathComponent(self.manifest))
         if let sources {
             let target = contents.appendingPathComponent(files)
@@ -250,21 +318,41 @@ enum BackupArchive {
         let zip = folder.file("backup" + BackupName.suffix)
         try Archive.zip(directory: contents, to: zip, keepParent: false)
         try manager.removeItem(at: contents)
-        return BackupPackage(folder: folder, manifest: manifest, file: zip)
+        return BackupPackage(folder: folder, manifest: manifest, contents: .file(zip))
     }
 }
 
 public struct OpenedBackup: Sendable {
+    enum EmbeddedFiles: Sendable {
+        case folder(URL)
+        case archive(ZipReader)
+
+        func read(_ name: String) throws -> Data? {
+            switch self {
+            case .folder(let folder):
+                let file = folder.appendingPathComponent(name)
+                return FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil
+            case .archive(let archive):
+                return try archive.contents("\(BackupArchive.files)/\(name)")
+            }
+        }
+    }
+
     let folder: WorkFolder
     let database: URL
+    let databaseKey: VaultKey?
     let settings: Settings?
-    let embeddedFiles: URL?
+    let embeddedFiles: EmbeddedFiles?
     public let manifest: BackupManifest
     public let date: Date
     public let isEncrypted: Bool
     public let key: BackupKey?
     public let header: BackupKeyHeader?
     public let isOldFormat: Bool
+
+    func openDatabase() throws -> DatabaseQueue {
+        try DatabaseQueue(path: database.path, configuration: Configuration(key: databaseKey, readonly: true))
+    }
 
     public func discard() {
         folder.remove()
@@ -275,10 +363,9 @@ enum BackupReader {
     static let zipMagic = Data([0x50, 0x4B, 0x03, 0x04])
     static let databaseMagic = Data("SQLite format 3\0".utf8)
 
-    static func open(_ file: URL, date: Date? = nil, key find: (BackupKeyHeader) throws -> BackupKey?) throws -> OpenedBackup {
+    static func open(_ file: URL, date: Date? = nil, inMemory: Bool = false, key find: (BackupKeyHeader) throws -> BackupKey?) throws -> OpenedBackup {
         let folder = try WorkFolder()
         do {
-            var archive = file
             var header: BackupKeyHeader?
             var key: BackupKey?
             if try BackupCrypto.isEncrypted(file) {
@@ -288,8 +375,15 @@ enum BackupReader {
                 }
                 header = found
                 key = match
+            }
+            if inMemory {
+                let data = try key.map { try BackupCrypto.decrypt(file, key: $0) } ?? Data(contentsOf: file, options: .mappedIfSafe)
+                return try open(data, from: file, date: date, header: header, key: key, in: folder)
+            }
+            var archive = file
+            if let key {
                 archive = folder.file("decrypted.zip")
-                try BackupCrypto.decrypt(file, to: archive, key: match)
+                try BackupCrypto.decrypt(file, to: archive, key: key)
             }
             let start = try BackupCrypto.start(of: archive, count: 16)
             if start == databaseMagic {
@@ -305,35 +399,93 @@ enum BackupReader {
         }
     }
 
+    private static func open(_ data: Data, from file: URL, date: Date?, header: BackupKeyHeader?, key: BackupKey?, in folder: WorkFolder) throws -> OpenedBackup {
+        let databaseKey = VaultKey.random()
+        let copy = folder.file(BackupArchive.database)
+        func stage(_ image: Data, appVersion: String?) throws -> DatabaseQueue {
+            let queue: DatabaseQueue
+            do {
+                queue = try DatabaseQueue.inMemory(image: image)
+                try BackupArchive.check(queue)
+            } catch BackupError.integrityCheckFailed(let detail) {
+                throw BackupError.damaged(detail)
+            } catch let error as DatabaseError {
+                throw BackupError.damaged(error.message ?? "the database can't be read")
+            }
+            try validate(queue, appVersion: appVersion)
+            try queue.writeWithoutTransaction { db in
+                try db.copyEverything(to: copy.path, key: databaseKey) { _, _ in }
+            }
+            return queue
+        }
+        if data.prefix(16) == databaseMagic {
+            let queue = try stage(data, appVersion: nil)
+            defer { try? queue.close() }
+            let date = oldDate(file, date)
+            let manifest = try describeOld(queue, date: date)
+            return OpenedBackup(folder: folder, database: copy, databaseKey: databaseKey, settings: nil, embeddedFiles: nil, manifest: manifest, date: date, isEncrypted: false, key: nil, header: nil, isOldFormat: true)
+        }
+        guard data.prefix(4) == zipMagic, let archive = try? ZipReader(data), let encoded = try archive.contents(BackupArchive.manifest) else {
+            throw BackupError.notABackup
+        }
+        let (manifest, date) = try decodeManifest(encoded)
+        func part(_ name: String) throws -> Data? {
+            guard let part = manifest.parts.first(where: { $0.name == name }) else {
+                return nil
+            }
+            guard let data = try archive.contents(name), Int64(data.count) == part.bytes, sha256Hex(data) == part.sha256 else {
+                throw BackupError.damaged("\(name) doesn't match its checksum")
+            }
+            return data
+        }
+        guard let image = try part(BackupArchive.database) else {
+            throw BackupError.notABackup
+        }
+        try stage(image, appVersion: manifest.appVersion).close()
+        let settings = try part(BackupArchive.settings).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) }
+        let embeds = archive.names.contains { $0.hasPrefix(BackupArchive.files + "/") && !$0.hasSuffix("/") }
+        return OpenedBackup(folder: folder, database: copy, databaseKey: databaseKey, settings: settings, embeddedFiles: embeds ? .archive(archive) : nil, manifest: manifest, date: date, isEncrypted: key != nil, key: key, header: header, isOldFormat: false)
+    }
+
+    private static func oldDate(_ file: URL, _ date: Date?) -> Date {
+        let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        return date ?? BackupName.parseOld(file.lastPathComponent, timeZone: .current) ?? modified ?? Date()
+    }
+
+    private static func describeOld(_ queue: DatabaseQueue, date: Date) throws -> BackupManifest {
+        var manifest = try BackupArchive.describe(queue, date: date, mac: "", parts: [], activityFiles: [])
+        manifest.appVersion = ""
+        return manifest
+    }
+
     private static func openOld(_ file: URL, date: Date?, in folder: WorkFolder) throws -> OpenedBackup {
         let copy = folder.file(BackupArchive.database)
         try FileManager.default.copyItem(at: file, to: copy)
+        let date = oldDate(file, date)
+        let queue = try openChecked(copy)
+        defer { try? queue.close() }
+        let manifest = try describeOld(queue, date: date)
+        try validate(queue, appVersion: nil)
+        return OpenedBackup(folder: folder, database: copy, databaseKey: nil, settings: nil, embeddedFiles: nil, manifest: manifest, date: date, isEncrypted: false, key: nil, header: nil, isOldFormat: true)
+    }
+
+    private static func openChecked(_ file: URL) throws -> DatabaseQueue {
         do {
-            try BackupArchive.check(copy)
+            let queue = try BackupArchive.open(file)
+            try BackupArchive.check(queue)
+            return queue
         } catch BackupError.integrityCheckFailed(let detail) {
             throw BackupError.damaged(detail)
         }
-        let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        let date = date ?? BackupName.parseOld(file.lastPathComponent, timeZone: .current) ?? modified ?? Date()
-        var manifest = try BackupArchive.describe(copy, date: date, mac: "", parts: [], activityFiles: [])
-        manifest.appVersion = ""
-        try validate(copy, appVersion: nil)
-        return OpenedBackup(folder: folder, database: copy, settings: nil, embeddedFiles: nil, manifest: manifest, date: date, isEncrypted: false, key: nil, header: nil, isOldFormat: true)
     }
 
-    private static func openArchive(_ archive: URL, header: BackupKeyHeader?, key: BackupKey?, in folder: WorkFolder) throws -> OpenedBackup {
-        let manifestFile = folder.file(BackupArchive.manifest)
-        do {
-            try Archive.extract(BackupArchive.manifest, from: archive, to: manifestFile)
-        } catch {
-            throw BackupError.notABackup
-        }
-        guard let manifest = try? JSONDecoder().decode(BackupManifest.self, from: Data(contentsOf: manifestFile)) else {
+    private static func decodeManifest(_ data: Data) throws -> (BackupManifest, Date) {
+        guard let manifest = try? JSONDecoder().decode(BackupManifest.self, from: data) else {
             struct Version: Decodable {
                 var format: Int
                 var appVersion: String?
             }
-            if let version = try? JSONDecoder().decode(Version.self, from: Data(contentsOf: manifestFile)), version.format > BackupManifest.currentFormat {
+            if let version = try? JSONDecoder().decode(Version.self, from: data), version.format > BackupManifest.currentFormat {
                 throw BackupError.newerVersion(version.appVersion)
             }
             throw BackupError.notABackup
@@ -344,6 +496,17 @@ enum BackupReader {
         guard let date = manifest.date, manifest.parts.contains(where: { $0.name == BackupArchive.database }) else {
             throw BackupError.notABackup
         }
+        return (manifest, date)
+    }
+
+    private static func openArchive(_ archive: URL, header: BackupKeyHeader?, key: BackupKey?, in folder: WorkFolder) throws -> OpenedBackup {
+        let manifestFile = folder.file(BackupArchive.manifest)
+        do {
+            try Archive.extract(BackupArchive.manifest, from: archive, to: manifestFile)
+        } catch {
+            throw BackupError.notABackup
+        }
+        let (manifest, date) = try decodeManifest(Data(contentsOf: manifestFile))
         for name in [BackupArchive.database, BackupArchive.settings] {
             guard let part = manifest.parts.first(where: { $0.name == name }) else {
                 continue
@@ -355,27 +518,20 @@ enum BackupReader {
             }
         }
         let database = folder.file(BackupArchive.database)
-        do {
-            try BackupArchive.check(database)
-        } catch BackupError.integrityCheckFailed(let detail) {
-            throw BackupError.damaged(detail)
-        }
-        try validate(database, appVersion: manifest.appVersion)
-        var embedded: URL?
+        let queue = try openChecked(database)
+        defer { try? queue.close() }
+        try validate(queue, appVersion: manifest.appVersion)
+        var embedded: OpenedBackup.EmbeddedFiles?
         if try Archive.entries(archive).contains(where: { $0.hasPrefix(BackupArchive.files + "/") && !$0.hasSuffix("/") }) {
             let target = folder.file(BackupArchive.files)
             try Archive.extractFolder(BackupArchive.files, from: archive, to: target)
-            embedded = target
+            embedded = .folder(target)
         }
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: folder.file(BackupArchive.settings)))
-        return OpenedBackup(folder: folder, database: database, settings: settings, embeddedFiles: embedded, manifest: manifest, date: date, isEncrypted: key != nil, key: key, header: header, isOldFormat: false)
+        return OpenedBackup(folder: folder, database: database, databaseKey: nil, settings: settings, embeddedFiles: embedded, manifest: manifest, date: date, isEncrypted: key != nil, key: key, header: header, isOldFormat: false)
     }
 
-    static func validate(_ file: URL, appVersion: String?) throws {
-        var configuration = Configuration()
-        configuration.readonly = true
-        let queue = try DatabaseQueue(path: file.path, configuration: configuration)
-        defer { try? queue.close() }
+    static func validate(_ queue: DatabaseQueue, appVersion: String?) throws {
         try queue.read { db in
             for table in ["grdb_migrations", "raw_payload", "daily_summary", "activity", "sync_state"] {
                 guard try db.tableExists(table) else {

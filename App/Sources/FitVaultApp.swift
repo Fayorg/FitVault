@@ -52,6 +52,13 @@ struct FitVaultApp: App {
         }
         .windowResizability(.contentSize)
 
+        Window("Unlock FitVault", id: UnlockWindow.id) {
+            UnlockWindow()
+                .environment(model)
+        }
+        .windowResizability(.contentSize)
+        .handlesExternalEvents(matching: [])
+
         Window("Feedback", id: Feedback.windowID) {
             FeedbackView()
                 .environment(feedback)
@@ -85,9 +92,19 @@ struct MenuBarLabel: View {
                 openWindow(id: "restore")
                 NSApp.activate(ignoringOtherApps: true)
             }
+            .onChange(of: model.isLocked) {
+                if model.started, model.needsOnboarding {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
             .task {
                 if AppLocation.offerMoveAtLaunch() {
                     return
+                }
+                model.door.askForPassword = {
+                    openWindow(id: UnlockWindow.id)
+                    NSApp.activate(ignoringOtherApps: true)
                 }
                 await model.start()
                 if model.needsOnboarding {
@@ -95,6 +112,13 @@ struct MenuBarLabel: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
             }
+    }
+
+    var accessibilityLabel: String {
+        if model.ai.isAsking {
+            return "FitVault, an AI app is waiting for your answer"
+        }
+        return model.isLocked ? "FitVault, locked" : "FitVault"
     }
 
     @ViewBuilder
@@ -109,7 +133,7 @@ struct MenuBarLabel: View {
             .accessibilityLabel(model.watch.heartRate.map { "Heart rate \($0) beats per minute" } ?? "Heart rate unavailable")
         } else {
             icon
-                .accessibilityLabel(model.ai.isAsking ? "FitVault, an AI app is waiting for your answer" : "FitVault")
+                .accessibilityLabel(accessibilityLabel)
         }
     }
 

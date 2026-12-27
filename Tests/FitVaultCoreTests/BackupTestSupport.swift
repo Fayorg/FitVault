@@ -1,5 +1,6 @@
 import BackupStores
 import Foundation
+import GarminConnectWeb
 import GarminPersonalAPI
 import GRDB
 @testable import FitVaultCore
@@ -32,7 +33,7 @@ struct BackupBench {
 
     let vault: Vault
     let database: AppDatabase
-    let secrets = MemorySecretStore()
+    let keychain: MemorySecretStore
     let clock: Locked<Date>
     let remote: URL
     let connector: FakeConnector
@@ -40,7 +41,8 @@ struct BackupBench {
 
     init(mac: String = "Test Mac", today: String = "2026-12-14", remote: URL? = nil, history: Bool = true) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("fitvault-tests-\(UUID().uuidString)", isDirectory: true)
-        vault = Vault(paths: Paths(root: root))
+        keychain = MemorySecretStore()
+        vault = Vault(paths: Paths(root: root), keychain: keychain, connectWebStore: InMemoryConnectWebSessionStore())
         database = try vault.openDatabase()
         clock = Locked(TestVault.noon(today))
         self.mac = mac
@@ -56,6 +58,8 @@ struct BackupBench {
     }
 
     var paths: Paths { vault.paths }
+
+    var secrets: any SecretStore { vault.secrets }
 
     func setToday(_ day: String) {
         clock.withValue { $0 = TestVault.noon(day) }

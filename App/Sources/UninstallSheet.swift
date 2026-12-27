@@ -5,8 +5,7 @@ struct UninstallSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var removesData = false
-    @State private var words: [String]?
-    @State private var wordsMessage: String?
+    @State private var showsWords = false
 
     let confirm: (Bool) -> Void
 
@@ -78,31 +77,15 @@ struct UninstallSheet: View {
         return backups.isEmpty ? removed : "\(removed) Backups in \(BackupText.list(backups.map(\.name))) stay."
     }
 
-    @ViewBuilder
     var recoveryWords: some View {
-        if let words {
-            RecoveryWordsView(words: words)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    SettingsNote("Your other backups are encrypted, and the key on this Mac is deleted. Without your passphrase or recovery words, nobody can open them again.", style: Color.statusWarning)
-                    Button("Show words…") {
-                        Task { await showWords() }
-                    }
-                }
-                if let wordsMessage {
-                    SettingsNote(wordsMessage, style: Color.statusWarning)
-                }
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            SettingsNote("Your other backups are encrypted, and the key on this Mac is deleted. Without your \(model.settings.backupEncryption?.hasPassword == false ? "" : "password or ")recovery words, nobody can open them again.", style: Color.statusWarning)
+            Button("Show words…") {
+                showsWords = true
             }
         }
-    }
-
-    func showWords() async {
-        do {
-            words = try await RecoveryWordsAccess.words(vault: model.vault) ?? words
-            wordsMessage = nil
-        } catch {
-            wordsMessage = error.localizedDescription
+        .sheet(isPresented: $showsWords) {
+            RecoveryWordsSheet()
         }
     }
 }

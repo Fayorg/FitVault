@@ -6,6 +6,10 @@ struct AIPrivacySection: View {
     @Environment(AppModel.self) private var model
     @State private var forgot = false
 
+    var isLockOn: Bool {
+        model.vault.lock.isOn
+    }
+
     var body: some View {
         Section {
             Toggle(isOn: Binding(
@@ -13,8 +17,9 @@ struct AIPrivacySection: View {
                 set: { value in model.update { $0.askBeforeAI = value } }
             )) {
                 Text("Ask me before AI apps read or change data")
-                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change.")
+                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change.\(isLockOn ? " The lock in Security keeps this on." : "")")
             }
+            .disabled(isLockOn)
             if model.settings.askBeforeAI {
                 if let problem = model.ai.problem {
                     SettingsNote(problem, style: .red)
@@ -60,8 +65,8 @@ struct AIPrivacySection: View {
         } header: {
             Text("Privacy")
         } footer: {
-            if model.settings.askBeforeAI {
-                SettingsNote("An AI app that can run commands on your Mac, like Claude Code, could still open FitVault's files without asking.", page: "ai-apps")
+            if model.settings.askBeforeAI, !isLockOn {
+                SettingsNote("An AI app that can run commands on your Mac, like Claude Code, could still open FitVault's files without asking. A password in Security stops that.", page: "security")
             }
         }
         .task(id: model.settings.askBeforeAI) {

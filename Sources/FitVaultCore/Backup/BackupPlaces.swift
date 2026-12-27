@@ -7,8 +7,8 @@ public struct BackupPlaces: Sendable {
     let connect: @Sendable (any SecretStore) -> any BackupConnecting
     let mac: String
 
-    public init(vault: Vault, secrets: any SecretStore = KeychainSecretStore()) {
-        self.init(vault: vault, secrets: secrets, mac: MacName.current()) { BackupConnector(paths: vault.paths, secrets: $0) }
+    public init(vault: Vault, secrets: (any SecretStore)? = nil) {
+        self.init(vault: vault, secrets: secrets ?? vault.secrets, mac: MacName.current()) { BackupConnector(paths: vault.paths, secrets: $0) }
     }
 
     init(vault: Vault, secrets: any SecretStore, mac: String, connect: @escaping @Sendable (any SecretStore) -> any BackupConnecting) {
@@ -198,27 +198,28 @@ public struct BackupPlaces: Sendable {
 public struct BackupEncryption: Sendable {
     public let vault: Vault
     let secrets: any SecretStore
+    let guards: LockGuards
     let iterations: Int
 
-    public init(vault: Vault, secrets: any SecretStore = KeychainSecretStore()) {
-        self.init(vault: vault, secrets: secrets, iterations: BackupKeyHeader.iterations)
+    public init(vault: Vault, secrets: (any SecretStore)? = nil, guards: LockGuards = LockGuards()) {
+        self.init(vault: vault, secrets: secrets ?? vault.secrets, guards: guards, iterations: BackupKeyHeader.iterations)
     }
 
-    init(vault: Vault, secrets: any SecretStore, iterations: Int) {
+    init(vault: Vault, secrets: any SecretStore, guards: LockGuards = LockGuards(), iterations: Int) {
         self.vault = vault
         self.secrets = secrets
+        self.guards = guards
         self.iterations = iterations
     }
 
-    public func turnOn(_ key: BackupKey, passphrase: String) throws {
-        let header = try key.locked(with: passphrase, iterations: iterations)
-        try BackupKeyring(secrets: secrets).save(key)
-        try vault.updateSettings {
-            if $0.backupEncryption?.keyID != header.keyID {
-                $0.recoveryWordsSavedAt = Date()
-            }
-            $0.backupEncryption = header
+    public func turnOn(_ key: BackupKey, password: LockPassword) throws {
+        if case .pin = password, !vault.lock.isOn {
+            throw VaultLockError.pinNeedsLock
         }
+        let header = try key.header(for: password, iterations: iterations)
+        try BackupKeyring(secrets: secrets).save(key)
+        try vault.lock.setPassword(password, backupKey: key, header: header, using: guards)
+        try vault.updateSettings { $0.setBackupEncryption(header) }
     }
 
     public func currentKey() throws -> BackupKey {
@@ -231,8 +232,8 @@ public struct BackupEncryption: Sendable {
         return key
     }
 
-    public func changePassphrase(_ passphrase: String) throws {
-        try turnOn(currentKey(), passphrase: passphrase)
+    public func change(_ password: LockPassword) throws {
+        try turnOn(currentKey(), password: password)
     }
 
     public func recover(_ unlock: BackupUnlock) throws {
@@ -256,7 +257,10 @@ public enum BackupUnlock: Sendable {
         case .keychain:
             return try keyring.key(header.keyID)
         case .passphrase(let passphrase):
-            let headers = [header] + others.filter { $0.keyID == header.keyID && $0 != header }
+            let headers = ([header] + others.filter { $0.keyID == header.keyID && $0 != header }).filter(\.hasPassword)
+            guard !headers.isEmpty else {
+                throw BackupError.wordsOnly
+            }
             for candidate in headers {
                 do {
                     return try candidate.unlock(passphrase: passphrase)

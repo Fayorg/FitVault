@@ -84,7 +84,7 @@ Good to know:
 - Long texts are shortened in the question. For a training plan or meal plan you see the days and titles.
 - The app's name comes from the app itself. FitVault also shows which Mac app it runs in.
 
-This stops the FitVault tools, not every way to your files. An AI app that can run commands on your Mac, like Claude Code or Codex, could still open FitVault's files or use the `fitvault` command without a question. If you allow such an app to run commands on its own, keep that in mind.
+This stops the FitVault tools, not every way to your files. An AI app that can run commands on your Mac, like Claude Code or Codex, could still open FitVault's files or use the `fitvault` command without a question. To stop that too, [lock FitVault](security.md) with a password or PIN.
 
 ## Privacy
 

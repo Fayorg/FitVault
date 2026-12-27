@@ -12,8 +12,12 @@ public final class AppDatabase: Sendable {
     }
 
     public static func open(at url: URL) throws -> AppDatabase {
+        try open(at: url, key: nil)
+    }
+
+    static func open(at url: URL, key: VaultKey?) throws -> AppDatabase {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var configuration = Configuration()
+        var configuration = Configuration(key: key)
         configuration.busyMode = .timeout(5)
         configuration.foreignKeysEnabled = true
         let pool = try DatabasePool(path: url.path, configuration: configuration)
@@ -22,7 +26,11 @@ public final class AppDatabase: Sendable {
     }
 
     public static func openReadOnly(at url: URL, prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
-        var configuration = Configuration()
+        try openReadOnly(at: url, key: nil, prepare: prepare)
+    }
+
+    static func openReadOnly(at url: URL, key: VaultKey?, prepare: (@Sendable (Database) throws -> Void)? = nil) throws -> any DatabaseReader {
+        var configuration = Configuration(key: key)
         configuration.readonly = true
         configuration.busyMode = .timeout(5)
         configuration.prepareDatabase { db in
@@ -38,6 +46,16 @@ public final class AppDatabase: Sendable {
 
     public var reader: any DatabaseReader {
         writer
+    }
+}
+
+extension Configuration {
+    init(key: VaultKey?, readonly: Bool = false) {
+        self.init()
+        self.readonly = readonly
+        if let passphrase = key?.databasePassphrase {
+            prepareDatabase { try $0.usePassphrase(passphrase) }
+        }
     }
 }
 

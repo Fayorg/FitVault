@@ -16,7 +16,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/Fayorg/swift-garmin-personal-api.git", from: "0.2.0"),
-        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
+        .package(url: "https://github.com/sqlcipher/GRDB.swift.git", from: "7.12.1"),
+        .package(url: "https://github.com/sqlcipher/SQLCipher.swift.git", from: "4.22.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.12.1"),
     ],
@@ -41,6 +42,7 @@ let package = Package(
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),
+                .product(name: "SQLCipher", package: "SQLCipher.swift"),
             ]
         ),
         .target(
@@ -66,6 +68,7 @@ let package = Package(
             name: "fitvault",
             dependencies: [
                 "FitVaultCore",
+                "FitVaultMCP",
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
@@ -101,6 +104,8 @@ let package = Package(
             dependencies: [
                 "FitVaultMCP",
                 "FitVaultCore",
+                "BackupStores",
+                "GarminConnectWeb",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),

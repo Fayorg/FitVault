@@ -18,7 +18,7 @@ final class ApprovalPanel: NSPanel {
     private var opening: Task<Void, Never>?
     private var hasOpened = false
 
-    init(desk: ApprovalDesk) {
+    init(desk: ApprovalDesk, confirm: @escaping (ApprovalQuestion) async -> Bool) {
         self.desk = desk
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: ApprovalView.width, height: 120),
@@ -38,7 +38,7 @@ final class ApprovalPanel: NSPanel {
         hasShadow = true
         animationBehavior = .utilityWindow
         title = "FitVault"
-        contentView = FirstClickView(rootView: ApprovalView(desk: desk) { [weak self] height in
+        contentView = FirstClickView(rootView: ApprovalView(desk: desk, confirm: confirm) { [weak self] height in
             self?.fit(height)
         })
     }

@@ -125,7 +125,7 @@ struct ToolAccessTests {
                     .flatMap { QueryTables.kinds(of: try db.makeStatement(sql: $0)) }
             }
             var asked: [DataKind] = []
-            if case .read(let needs, _, _) = request {
+            if case .read(let needs, _, _, _) = request {
                 asked = needs.map(\.kind)
             }
             asked += harness.tools.extras(of: name, arguments: arguments).map(\.need.kind)
@@ -189,7 +189,7 @@ struct ToolAccessTests {
         let context = try await harness.tools.access(to: "coaching_context", arguments: [:])
         #expect(lines(context) == ["Goals, plans and notes", "Weight | latest", "Profile"])
         #expect(harness.tools.access(toResource: "fitvault://profile") == context.map { request in
-            guard case .read(let needs, _, _) = request else { return request }
+            guard case .read(let needs, _, _, _) = request else { return request }
             return .read(needs)
         })
         #expect(harness.tools.access(toResource: "fitvault://schema") == nil)
