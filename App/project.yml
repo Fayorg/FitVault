@@ -29,6 +29,9 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: 2.11.0
+  Swingback:
+    url: https://github.com/Swingback-dev/swingback-swift
+    from: 0.1.0
 targets:
   FitVault:
     type: application
@@ -88,6 +91,7 @@ targets:
         product: FitVaultLive
       - package: GarminPersonalAPI
       - package: Sparkle
+      - package: Swingback
       - target: fitvault-mcp
         embed: true
         link: false

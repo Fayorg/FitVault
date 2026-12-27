@@ -30,6 +30,7 @@ struct MenuView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(Updater.self) private var updater
+    @Environment(Feedback.self) private var feedback
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.dismiss) private var dismiss
@@ -184,6 +185,12 @@ struct MenuView: View {
                 }
                 Divider()
             }
+            if feedback.portal != nil {
+                Button("Send Feedback…") {
+                    open(window: Feedback.windowID)
+                }
+            }
+            Divider()
             Button("Quit FitVault") {
                 NSApp.terminate(nil)
             }

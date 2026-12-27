@@ -17,7 +17,27 @@ struct GeneralSettings: View {
             }
             UpdateSection()
             CommandLineToolSection()
+            FeedbackSection()
             UninstallSection()
+        }
+    }
+}
+
+struct FeedbackSection: View {
+    @Environment(Feedback.self) private var feedback
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Section {
+            if feedback.portal != nil {
+                SettingsRow(title: "Feedback", detail: "Suggest something, report a problem or vote on other ideas.") {
+                    IconTile(symbol: "bubble.left.and.text.bubble.right.fill", color: .blue, size: 28)
+                } control: {
+                    Button("Open…") {
+                        openWindow(id: Feedback.windowID)
+                    }
+                }
+            }
         }
     }
 }
