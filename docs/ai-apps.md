@@ -63,7 +63,7 @@ Chats that run in the cloud (claude.ai, chatgpt.com, the Gemini app, regular cha
 | Profile and fitness level | `read_profile` |
 | Women's health | `run_sql` only |
 
-The activity list is only a preview: name, type, time, distance, calories, average heart rate and training load. Laps, heart rate curves and GPS positions are details, and FitVault asks for them for each activity.
+The activity list is only a preview: type, time, distance, calories, average heart rate and training load. Laps and heart rate curves are details, and FitVault asks for them for each activity. Names and GPS positions are left out unless you [share them](#privacy).
 
 `read_days` puts several kinds next to each other, per day or per week, and asks for each of them.
 
@@ -121,4 +121,6 @@ This stops the FitVault tools, not every way to your files. An AI app that can r
 
 What an app reads becomes part of your conversation and goes to its provider (Anthropic, OpenAI, Google…).
 
-GPS positions are not shared unless you turn on **Share GPS locations with AI apps** in Settings > AI apps. The question about an activity says whether they are included. Town names in activities stay visible.
+AI apps don't get GPS positions unless you turn on **Share GPS locations with AI apps** in Settings > AI apps. They don't get the names of your activities either, because Garmin puts the town in most of them. That includes names you chose yourself. The question about your activities says whether names and positions are included. It shows you the name of an activity in any case, but the app doesn't get it.
+
+What you write yourself, such as notes and Garmin's description of an activity, is not checked for places.

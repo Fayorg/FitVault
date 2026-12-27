@@ -48,7 +48,7 @@ Then ask it something like:
 - Is my resting heart rate going down?
 - Look at my last run and plan my training for next week.
 
-What the AI reads goes to its provider, like anything else you type. GPS positions are left out unless you turn them on. FitVault [asks you first](docs/ai-apps.md#ask-before-reading-or-changing) when an app wants to read or change something. You can also [lock FitVault](docs/security.md) with a password or PIN, so apps that run commands can't go around that question.
+What the AI reads goes to its provider, like anything else you type. GPS positions and the names of your activities are left out unless you turn them on. FitVault [asks you first](docs/ai-apps.md#ask-before-reading-or-changing) when an app wants to read or change something. You can also [lock FitVault](docs/security.md) with a password or PIN, so apps that run commands can't go around that question.
 
 ## Documentation
 
