@@ -94,6 +94,24 @@ struct GuardedVaultTests {
         #expect(again == answer)
     }
 
+    @Test("When FitVault always asks, nothing can be allowed in advance")
+    func everyTime() async throws {
+        let harness = try GuardedHarness()
+        defer { harness.remove() }
+        harness.desk.period = .everyTime
+        try harness.listen()
+        let runner = harness.runner()
+        let ahead = try await runner.call("request_access", arguments: ["data": [["kind": "sleep", "from": "today"]]], client: harness.client)
+        #expect(ahead == ToolAnswer(text: ApprovalReply.eachRequest, isError: false))
+        #expect(harness.desk.pending.isEmpty)
+        #expect(try await runner.call("request_access", arguments: ["data": []], client: harness.client).isError)
+        for choice in [ApprovalChoice.allow, .refuse] {
+            let call = Task { try await runner.call("read_sleep", arguments: ["from": "today"], client: harness.client) }
+            harness.desk.answer([try await harness.question().id], with: choice)
+            #expect(try await call.value.isError == (choice == .refuse))
+        }
+    }
+
     @Test("A refused read returns no data")
     func refused() async throws {
         let harness = try GuardedHarness()
@@ -146,7 +164,7 @@ struct GuardedVaultTests {
         for (id, choice) in [(1, ApprovalChoice.allowAlways), (2, .refuse)] {
             let call = Task { try await runner.call("delete_entry", arguments: ["table": "meal_log", "id": .int(id)], client: harness.client) }
             let question = try await harness.question()
-            #expect(ApprovalQuestion.questions([question])[0].longer == nil)
+            #expect(ApprovalQuestion.questions([question])[0].longer(.tenMinutes) == nil)
             harness.desk.answer([question.id], with: choice)
             #expect(try await call.value.isError == (choice == .refuse))
         }

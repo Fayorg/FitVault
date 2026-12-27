@@ -46,13 +46,61 @@ struct ApprovalBookTests {
     }
 
     @Test("Allow for one hour covers any date")
-    func allowForAnHour() {
+    func allowLonger() {
         var book = ApprovalBook()
-        book.record(.allowForAnHour, for: nights(1), client: "claude", name: "Claude", now: now)
+        book.record(.allowLonger, for: nights(1), client: "claude", name: "Claude", now: now)
         #expect(standing(book, nights(300), after: 3599) == .allowed)
         #expect(standing(book, nights(1, .food)) == .unknown)
         #expect(standing(book, nights(1), after: 3600) == .unknown)
         #expect(standing(book, meal("Oats")) == .unknown)
+    }
+
+    @Test("Allow lasts as long as chosen, and Allow longer at least an hour", arguments: [
+        (AnswerPeriod.tenMinutes, 600.0, 3600.0), (.thirtyMinutes, 1800, 3600), (.oneHour, 3600, 3600), (.fourHours, 14400, 14400), (.oneDay, 86400, 86400),
+    ])
+    func periods(period: AnswerPeriod, allow: TimeInterval, longer: TimeInterval) {
+        func book(_ choice: ApprovalChoice, _ request: AccessRequest) -> ApprovalBook {
+            var book = ApprovalBook()
+            book.period = period
+            book.record(choice, for: request, client: "claude", name: "Claude", now: now)
+            return book
+        }
+        #expect(standing(book(.allow, nights(7)), nights(7), after: allow - 1) == .allowed)
+        #expect(standing(book(.allow, nights(7)), nights(7), after: allow) == .unknown)
+        #expect(standing(book(.allow, nights(7)), nights(8)) == .unknown)
+        for (request, other) in [(nights(1), nights(300)), (meal("Oats"), meal("Rice"))] {
+            #expect(standing(book(.allowLonger, request), other, after: longer - 1) == .allowed)
+            #expect(standing(book(.allowLonger, request), other, after: longer) == .unknown)
+        }
+        #expect(standing(book(.refuse, nights(7)), nights(7), after: 599) == .refused)
+        #expect(standing(book(.refuse, nights(7)), nights(7), after: 600) == .unknown)
+        #expect(standing(book(.allow, meal("Oats")), meal("Rice")) == .unknown)
+    }
+
+    @Test("Always asking remembers nothing beyond the one request, and uses no saved permission")
+    func everyTime() {
+        var book = ApprovalBook()
+        book.period = .everyTime
+        book.permissions = [AIPermission(client: "claude", name: "Claude", reads: ["sleep"], changes: ["food"])]
+        #expect(standing(book, nights(1)) == .unknown)
+        #expect(standing(book, meal("Oats")) == .unknown)
+        let saved = book.permissions
+        for choice in [ApprovalChoice.allow, .allowLonger, .allowAlways, .refuse] {
+            for request in [nights(7), meal("Oats")] {
+                book.record(choice, for: request, client: "claude", name: "Claude", now: now)
+                #expect(standing(book, request) == (choice == .refuse ? .refused : .allowed))
+                #expect(standing(book, request, client: "codex") == .unknown)
+                #expect(standing(book, request, after: 600) == .unknown)
+                #expect(standing(book, nights(1)) == .unknown)
+                #expect(standing(book, meal("Rice")) == .unknown)
+                book.use(request, client: "claude")
+                #expect(standing(book, request) == .unknown)
+                #expect(book.isEmpty)
+            }
+        }
+        #expect(book.permissions == saved)
+        book.period = .tenMinutes
+        #expect(standing(book, nights(1)) == .allowed)
     }
 
     @Test("Always is saved per app and adds up")
@@ -70,7 +118,7 @@ struct ApprovalBookTests {
         #expect(standing(book, nights(1)) == .unknown)
     }
 
-    @Test("Allowing changes covers one kind of data, and never deleting", arguments: [ApprovalChoice.allowForAnHour, .allowAlways])
+    @Test("Allowing changes covers one kind of data, and never deleting", arguments: [ApprovalChoice.allowLonger, .allowAlways])
     func changes(choice: ApprovalChoice) {
         var book = ApprovalBook()
         book.record(choice, for: meal("Oats"), client: "claude", name: "Claude", now: now)
@@ -112,7 +160,7 @@ struct ApprovalBookTests {
     @Test("Everything covers each kind, and no kind covers everything")
     func everything() {
         var book = ApprovalBook()
-        book.record(.allowForAnHour, for: nights(1), client: "claude", name: "Claude", now: now)
+        book.record(.allowLonger, for: nights(1), client: "claude", name: "Claude", now: now)
         #expect(standing(book, .read([DataNeed(.everything, .any)])) == .unknown)
         book.record(.allow, for: .read([DataNeed(.everything, .any)]), client: "claude", name: "Claude", now: now)
         #expect(standing(book, nights(30, .weight)) == .allowed)
@@ -233,6 +281,57 @@ struct ApprovalDeskTests {
         #expect(await desk.ask(nights(7), from: claude) == .allowed)
     }
 
+    @Test("The same change allowed twice after the calls gave up runs twice")
+    func lateChanges() async {
+        let desk = ApprovalDesk(patience: .milliseconds(300), stay: Self.long)
+        let calls = [await ask(desk, meal("Oats"), shows: 1), await ask(desk, meal("Oats"), shows: 2)]
+        for call in calls {
+            #expect(await call.value == .waiting)
+        }
+        desk.answer(Set(desk.pending.map(\.id)), with: .allow)
+        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
+        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
+        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .waiting)
+    }
+
+    @Test("Always asking shows every request again, whatever the answer was", arguments: [ApprovalChoice.allow, .refuse])
+    func everyTime(choice: ApprovalChoice) async {
+        let desk = ApprovalDesk(patience: Self.long)
+        desk.period = .everyTime
+        let answer = choice == .refuse ? ApprovalDesk.Answer.refused : .allowed
+        for _ in 1...3 {
+            let call = await ask(desk, nights(7), shows: 1)
+            desk.answer([desk.pending[0].id], with: choice)
+            #expect(await call.value == answer)
+        }
+        #expect(desk.pending.isEmpty)
+    }
+
+    @Test("Always asking still lets a late answer count, once", arguments: [ApprovalChoice.allow, .refuse])
+    func everyTimeLate(choice: ApprovalChoice) async {
+        let desk = ApprovalDesk(patience: Self.short, stay: Self.long)
+        desk.period = .everyTime
+        #expect(await desk.ask(nights(7), from: claude) == .waiting)
+        desk.answer([desk.pending[0].id], with: choice)
+        #expect(await desk.ask(nights(7), from: claude) == (choice == .refuse ? .refused : .allowed))
+        #expect(await desk.ask(nights(7), from: claude) == .waiting)
+    }
+
+    @Test("Choosing another period forgets the answers given so far")
+    func changingPeriod() async {
+        let desk = ApprovalDesk(patience: Self.short, stay: Self.long)
+        desk.permissions = [AIPermission(client: "claude", name: "Claude", reads: ["weight"])]
+        #expect(await desk.ask(nights(7), from: claude) == .waiting)
+        desk.answer([desk.pending[0].id], with: .allow)
+        desk.period = .tenMinutes
+        #expect(desk.covers(nights(7), for: claude))
+        desk.period = .oneHour
+        #expect(!desk.covers(nights(7), for: claude))
+        #expect(desk.covers(nights(7, .weight), for: claude))
+        desk.period = .everyTime
+        #expect(!desk.covers(nights(7, .weight), for: claude))
+    }
+
     @Test("A cancelled call takes its question away")
     func cancelled() async {
         let desk = ApprovalDesk(patience: Self.long)
@@ -307,9 +406,13 @@ struct ApprovalQuestionTests {
 
     @Test("Allow longer says what it opens")
     func longer() throws {
-        func longer(_ requests: [AccessRequest]) -> [String]? {
-            ApprovalQuestion.questions(pending(requests.map { (claude, $0) }))[0].longer.map { [$0.hour, $0.always] }
+        func longer(_ requests: [AccessRequest], _ period: AnswerPeriod = .tenMinutes) -> [String]? {
+            ApprovalQuestion.questions(pending(requests.map { (claude, $0) }))[0].longer(period).map { [$0.limited, $0.always] }
         }
+        #expect(longer([nights(7)], .oneDay)?.first == "Allow this data for 1 day, any date")
+        #expect(longer([meal("Oats")], .fourHours)?.first == "Allow changes to your food log for 4 hours")
+        #expect(longer([nights(7)], .everyTime) == nil)
+        #expect(longer([meal("Oats")], .everyTime) == nil)
         #expect(longer([nights(7)]) == ["Allow this data for 1 hour, any date", "Always allow Claude to see this data"])
         #expect(longer([details(1, "Upper")]) == ["Allow the details of every activity for 1 hour", "Always allow Claude to see the details of every activity"])
         #expect(longer([.read([DataNeed(.goals, .undated)])]) == ["Allow this data for 1 hour", "Always allow Claude to see this data"])

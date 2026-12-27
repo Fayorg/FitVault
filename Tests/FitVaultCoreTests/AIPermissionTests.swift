@@ -49,6 +49,17 @@ struct AIPermissionTests {
         #expect(!Settings().restoring(here).confirmsAllow)
     }
 
+    @Test("Allow lasts ten minutes at first, a period that can't be read means always asking, and a backup can't change it", arguments: AnswerPeriod.allCases)
+    func answerPeriod(period: AnswerPeriod) throws {
+        #expect(try JSONDecoder().decode(Settings.self, from: Data("{}".utf8)).aiAnswerPeriod == .tenMinutes)
+        for broken in [#""2y""#, "10", "null"] {
+            #expect(try JSONDecoder().decode(Settings.self, from: Data("{\"aiAnswerPeriod\":\(broken)}".utf8)).aiAnswerPeriod == .everyTime)
+        }
+        let here = Settings(aiAnswerPeriod: period)
+        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(here)).aiAnswerPeriod == period)
+        #expect(here.restoring(Settings(aiAnswerPeriod: .oneDay)).aiAnswerPeriod == period)
+    }
+
     @Test("The socket sits in the data folder, or in a private folder when the path is too long")
     func socket() {
         let short = Paths(root: URL(fileURLWithPath: "/Users/a/FitVault", isDirectory: true))

@@ -299,12 +299,12 @@ struct ToolAccessTests {
             book.record(choice, for: request, client: "a", name: "A", now: now)
             return [list, sets, upper, zoomed, run].map { book.standing(of: $0, client: "a", now: now) == .allowed }
         }
-        for choice in [ApprovalChoice.allow, .allowForAnHour, .allowAlways] {
+        for choice in [ApprovalChoice.allow, .allowLonger, .allowAlways] {
             #expect(opened(choice, list) == [true, false, false, false, false])
             #expect(opened(choice, sets) == [false, true, false, false, false])
         }
         #expect(opened(.allow, upper) == [false, false, true, true, false])
-        #expect(opened(.allowForAnHour, upper) == [false, false, true, true, true])
+        #expect(opened(.allowLonger, upper) == [false, false, true, true, true])
         #expect(opened(.allowAlways, upper) == [false, false, true, true, true])
         #expect(opened(.allow, .read([DataNeed(.everything, .any)])) == [true, true, true, true, true])
     }

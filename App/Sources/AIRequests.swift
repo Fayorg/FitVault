@@ -20,6 +20,11 @@ final class AIRequests {
         !desk.pending.isEmpty
     }
 
+    func apply(_ settings: FitVaultCore.Settings) {
+        desk.permissions = settings.aiPermissions
+        desk.period = settings.aiAnswerPeriod
+    }
+
     func start(
         vault: Vault,
         door: UnlockDesk,

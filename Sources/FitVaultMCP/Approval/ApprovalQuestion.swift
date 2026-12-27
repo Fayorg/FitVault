@@ -60,13 +60,17 @@ public struct ApprovalQuestion: Sendable, Identifiable, Equatable {
         return lines.isEmpty ? [] : [Item(title: nil, lines: lines)]
     }
 
-    public var longer: (hour: String, always: String)? {
+    public func longer(_ period: AnswerPeriod) -> (limited: String, always: String)? {
+        guard period != .everyTime else {
+            return nil
+        }
+        let time = period.longer.title
         guard isChange else {
             guard !needs.allSatisfy({ $0.kind == .activityDetails }) else {
-                return ("Allow the details of every activity for 1 hour", "Always allow \(caller.name) to see the details of every activity")
+                return ("Allow the details of every activity for \(time)", "Always allow \(caller.name) to see the details of every activity")
             }
             let dated = needs.contains { $0.kind.isDated }
-            return ("Allow this data for 1 hour\(dated ? ", any date" : "")", "Always allow \(caller.name) to see this data")
+            return ("Allow this data for \(time)\(dated ? ", any date" : "")", "Always allow \(caller.name) to see this data")
         }
         let kinds = Set(approvals.compactMap { approval -> DataKind? in
             guard case .change(let change) = approval.request, !change.deletes else {
@@ -78,9 +82,9 @@ public struct ApprovalQuestion: Sendable, Identifiable, Equatable {
             return nil
         }
         guard kinds.count == 1 else {
-            return ("Allow changes like these for 1 hour", "Always allow \(caller.name) to make changes like these")
+            return ("Allow changes like these for \(time)", "Always allow \(caller.name) to make changes like these")
         }
-        return ("Allow changes to \(kind.changeNoun) for 1 hour", "Always allow \(caller.name) to change \(kind.changeNoun)")
+        return ("Allow changes to \(kind.changeNoun) for \(time)", "Always allow \(caller.name) to change \(kind.changeNoun)")
     }
 
     private var request: AccessRequest {

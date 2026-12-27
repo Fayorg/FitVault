@@ -10,6 +10,10 @@ struct AIPrivacySection: View {
         model.vault.lock.isOn
     }
 
+    var asksEveryTime: Bool {
+        model.settings.aiAnswerPeriod == .everyTime
+    }
+
     var body: some View {
         Section {
             Toggle(isOn: Binding(
@@ -17,7 +21,7 @@ struct AIPrivacySection: View {
                 set: { value in model.update { $0.askBeforeAI = value } }
             )) {
                 Text("Ask me before AI apps read or change data")
-                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change. Deleting always asks.\(isLockOn ? " The lock in Security keeps this on." : "")")
+                Text("A question opens under the menu bar. \(isLockOn ? " The lock in Security keeps this on." : "")")
             }
             .disabled(isLockOn)
             if model.settings.askBeforeAI {
@@ -38,6 +42,19 @@ struct AIPrivacySection: View {
                         }
                     }
                 }
+                Picker(selection: Binding(
+                    get: { model.settings.aiAnswerPeriod },
+                    set: { value in model.update { $0.aiAnswerPeriod = value } }
+                )) {
+                    ForEach(AnswerPeriod.allCases, id: \.self) { period in
+                        Text(period.title).tag(period)
+                    }
+                } label: {
+                    Text("How long Allow lasts")
+                    Text(asksEveryTime
+                        ? "Every request asks you, and no answer is remembered."
+                        : "For the same data and days. A change counts once, and deleting always asks.")
+                }
                 ForEach(model.settings.aiPermissions) { permission in
                     SettingsRow(title: permission.name, detail: summary(permission)) {
                         Button("Remove") {
@@ -47,12 +64,14 @@ struct AIPrivacySection: View {
                         }
                     }
                 }
-                SettingsRow(title: "Recent answers", detail: "Forget what you allowed or refused in the last hour.") {
-                    Button(forgot ? "Forgotten" : "Forget") {
-                        model.ai.desk.forgetAnswers()
-                        forgot = true
+                if !asksEveryTime {
+                    SettingsRow(title: "Recent answers", detail: "Forget what you recently allowed or refused.") {
+                        Button(forgot ? "Forgotten" : "Forget") {
+                            model.ai.desk.forgetAnswers()
+                            forgot = true
+                        }
+                        .disabled(forgot)
                     }
-                    .disabled(forgot)
                 }
             }
             Toggle(isOn: Binding(
@@ -84,6 +103,6 @@ struct AIPrivacySection: View {
         return [("Can always see", reads), ("Can always change", changes)]
             .filter { !$0.1.isEmpty }
             .map { "\($0.0): \($0.1.joined(separator: "; "))" }
-            .joined(separator: "\n")
+            .joined(separator: "\n") + (asksEveryTime ? "\nNot used while FitVault always asks." : "")
     }
 }

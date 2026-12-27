@@ -3,7 +3,7 @@ import Foundation
 
 public enum ApprovalChoice: Sendable, Hashable {
     case allow
-    case allowForAnHour
+    case allowLonger
     case allowAlways
     case refuse
 }
@@ -22,21 +22,16 @@ struct ApprovalBook {
     }
 
     struct ChangeGrant {
-        enum Scope: Equatable {
-            case once(String)
-            case all(DataKind)
-        }
-
         let client: String
-        let scope: Scope
+        let kind: DataKind
         let until: Date
+    }
 
-        func covers(_ change: DataChange) -> Bool {
-            switch scope {
-            case .once(let fingerprint): return fingerprint == change.fingerprint
-            case .all(let kind): return kind == change.kind && !change.deletes
-            }
-        }
+    struct OneTimeAnswer {
+        let client: String
+        let request: AccessRequest
+        let isAllowed: Bool
+        let until: Date
     }
 
     struct Refusal {
@@ -46,40 +41,48 @@ struct ApprovalBook {
     }
 
     static let shortStay: TimeInterval = 600
-    static let longStay: TimeInterval = 3600
 
+    var period = AnswerPeriod.tenMinutes
     var permissions: [AIPermission] = []
     private(set) var reads: [ReadGrant] = []
     private(set) var changes: [ChangeGrant] = []
     private(set) var refusals: [Refusal] = []
+    private(set) var oneTimeAnswers: [OneTimeAnswer] = []
 
     var isEmpty: Bool {
-        reads.isEmpty && changes.isEmpty && refusals.isEmpty
+        reads.isEmpty && changes.isEmpty && refusals.isEmpty && oneTimeAnswers.isEmpty
     }
 
     mutating func forget() {
         reads = []
         changes = []
         refusals = []
+        oneTimeAnswers = []
     }
 
     mutating func expire(_ now: Date) {
         reads.removeAll { $0.until <= now }
         changes.removeAll { $0.until <= now }
         refusals.removeAll { $0.until <= now }
+        oneTimeAnswers.removeAll { $0.until <= now }
     }
 
     func standing(of request: AccessRequest, client: String, now: Date) -> Standing {
+        if let answer = oneTimeAnswers.first(where: { $0.client == client && $0.request == request && $0.until > now }) {
+            return answer.isAllowed ? .allowed : .refused
+        }
+        guard period != .everyTime else {
+            return .unknown
+        }
         switch request {
         case .read(let needs, _, _, _):
             if needs.allSatisfy({ covers($0, client: client, now: now) }) {
                 return .allowed
             }
         case .change(let change):
-            if !change.deletes, permissions.contains(where: { $0.client == client && $0.changes.contains(change.kind.rawValue) }) {
-                return .allowed
-            }
-            if changes.contains(where: { $0.client == client && $0.until > now && $0.covers(change) }) {
+            let isPermitted = permissions.contains { $0.client == client && $0.changes.contains(change.kind.rawValue) }
+                || changes.contains { $0.client == client && $0.until > now && $0.kind == change.kind }
+            if isPermitted, !change.deletes {
                 return .allowed
             }
         }
@@ -94,16 +97,18 @@ struct ApprovalBook {
     }
 
     mutating func use(_ request: AccessRequest, client: String) {
-        guard case .change(let change) = request,
-              let index = changes.firstIndex(where: { $0.client == client && $0.scope == .once(change.fingerprint) })
-        else {
-            return
+        if let index = oneTimeAnswers.firstIndex(where: { $0.client == client && $0.request == request }) {
+            oneTimeAnswers.remove(at: index)
         }
-        changes.remove(at: index)
     }
 
     mutating func record(_ choice: ApprovalChoice, for request: AccessRequest, client: String, name: String, now: Date) {
         expire(now)
+        oneTimeAnswers.removeAll { $0.client == client && $0.request == request && $0.isAllowed == (choice == .refuse) }
+        guard period != .everyTime else {
+            oneTimeAnswers.append(OneTimeAnswer(client: client, request: request, isAllowed: choice != .refuse, until: now + Self.shortStay))
+            return
+        }
         if choice == .refuse {
             refusals.append(Refusal(client: client, request: request, until: now + Self.shortStay))
             return
@@ -111,13 +116,13 @@ struct ApprovalBook {
         refusals.removeAll { $0.client == client && request.asksForAll(of: $0.request) }
         switch (request.deletes ? .allow : choice, request) {
         case (.allow, .read(let needs, _, _, _)):
-            reads += needs.map { ReadGrant(client: client, need: $0, until: now + Self.shortStay) }
-        case (.allow, .change(let change)):
-            changes.append(ChangeGrant(client: client, scope: .once(change.fingerprint), until: now + Self.shortStay))
-        case (.allowForAnHour, .read(let needs, _, _, _)):
-            reads += needs.map { ReadGrant(client: client, need: DataNeed($0.kind, .any), until: now + Self.longStay) }
-        case (.allowForAnHour, .change(let change)):
-            changes.append(ChangeGrant(client: client, scope: .all(change.kind), until: now + Self.longStay))
+            reads += needs.map { ReadGrant(client: client, need: $0, until: now + period.seconds) }
+        case (.allow, .change):
+            oneTimeAnswers.append(OneTimeAnswer(client: client, request: request, isAllowed: true, until: now + Self.shortStay))
+        case (.allowLonger, .read(let needs, _, _, _)):
+            reads += needs.map { ReadGrant(client: client, need: DataNeed($0.kind, .any), until: now + period.longer.seconds) }
+        case (.allowLonger, .change(let change)):
+            changes.append(ChangeGrant(client: client, kind: change.kind, until: now + period.longer.seconds))
         case (.allowAlways, _):
             remember(request, client: client, name: name)
         case (.refuse, _):
@@ -141,6 +146,12 @@ struct ApprovalBook {
     private static func adding(_ kinds: [DataKind], to saved: [String]) -> [String] {
         let all = Set(saved).union(kinds.map(\.rawValue))
         return DataKind.allCases.map(\.rawValue).filter(all.contains)
+    }
+}
+
+extension AnswerPeriod {
+    var longer: AnswerPeriod {
+        seconds > Self.oneHour.seconds ? self : .oneHour
     }
 }
 

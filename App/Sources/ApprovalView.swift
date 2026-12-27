@@ -180,10 +180,10 @@ struct ApprovalView: View {
 
     func buttons(_ question: ApprovalQuestion) -> some View {
         HStack(spacing: 8) {
-            if let longer = question.longer {
+            if let longer = question.longer(desk.period) {
                 Menu {
-                    Button(longer.hour) {
-                        answer(question, .allowForAnHour)
+                    Button(longer.limited) {
+                        answer(question, .allowLonger)
                     }
                     Button(longer.always) {
                         answer(question, .allowAlways)
@@ -210,7 +210,7 @@ struct ApprovalView: View {
                 answer(question, .allow)
             }
             .buttonStyle(AnswerButtonStyle(isProminent: true))
-            .help(question.isChange ? "Allows only this" : "Lasts 10 minutes")
+            .help(question.isChange || desk.period == .everyTime ? "Allows only this" : "Lasts \(desk.period.title)")
         }
         .buttonStyle(AnswerButtonStyle(isProminent: false))
         .font(.system(size: 13))
