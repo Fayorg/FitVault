@@ -11,10 +11,12 @@ struct ApprovalView: View {
     static let itemsHeight: CGFloat = 320
 
     let desk: ApprovalDesk
+    let confirm: (ApprovalQuestion) async -> Bool
     let resize: (CGFloat) -> Void
 
     @State private var changedAt = Date()
     @State private var showsQuery = false
+    @State private var confirming = false
     @State private var itemsHeight: CGFloat = 0
 
     var questions: [ApprovalQuestion] {
@@ -204,13 +206,24 @@ struct ApprovalView: View {
         }
         .buttonStyle(AnswerButtonStyle(isProminent: false))
         .font(.system(size: 13))
+        .disabled(confirming)
     }
 
     func answer(_ question: ApprovalQuestion, _ choice: ApprovalChoice) {
         guard Date().timeIntervalSince(changedAt) >= Self.settleTime else {
             return
         }
-        desk.answer(question.ids, with: choice)
+        guard choice != .refuse else {
+            desk.answer(question.ids, with: choice)
+            return
+        }
+        confirming = true
+        Task {
+            if await confirm(question) {
+                desk.answer(question.ids, with: choice)
+            }
+            confirming = false
+        }
     }
 }
 

@@ -99,6 +99,7 @@ struct AIAppsSettings: View {
                 }
             }
             AIPrivacySection()
+            LockSection()
             if let connector {
                 Section("Other apps") {
                     if !missing.isEmpty {

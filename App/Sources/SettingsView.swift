@@ -50,6 +50,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     static let paneKey = "settingsTab"
 
+    @Environment(AppModel.self) private var model
     @AppStorage(SettingsView.paneKey) private var pane: SettingsPane = .general
 
     var selection: Binding<SettingsPane?> {
@@ -95,6 +96,7 @@ struct SettingsView: View {
     var detail: some View {
         switch pane {
         case .general: GeneralSettings()
+        case _ where model.isLocked: LockedView()
         case .account: AccountSettings()
         case .data: DataSettings()
         case .watch: WatchSettings()

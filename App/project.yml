@@ -121,6 +121,7 @@ targets:
         PRODUCT_NAME: fitvault-mcp
         PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.mcp
         SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
     dependencies:
       - package: FitVault
         product: FitVaultCore
@@ -137,9 +138,12 @@ targets:
         PRODUCT_NAME: fitvault-cli
         PRODUCT_BUNDLE_IDENTIFIER: ch.eliebaier.fitvault.cli
         SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
     dependencies:
       - package: FitVault
         product: FitVaultCore
+      - package: FitVault
+        product: FitVaultMCP
       - package: GarminPersonalAPI
       - package: GarminPersonalAPI
         product: GarminFIT

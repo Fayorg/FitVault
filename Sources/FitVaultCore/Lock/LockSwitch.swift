@@ -323,6 +323,8 @@ public struct ReadableCopies: Sendable, Hashable {
     public var folders: [URL] = []
     public var exports = 0
 
+    public init() {}
+
     public var isEmpty: Bool {
         garminKeyFile == nil && backups == 0 && folders.isEmpty && exports == 0
     }

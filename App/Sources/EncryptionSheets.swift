@@ -108,8 +108,6 @@ struct EncryptionSetup: View {
     @State private var key: BackupKey
     @State private var step: Step = .passphrase
     @State private var passphrase = ""
-    @State private var asked: [Int] = []
-    @State private var answers = ["", ""]
     @State private var working = false
     @State private var message: String?
 
@@ -139,8 +137,6 @@ struct EncryptionSetup: View {
                     }
                     .keyboardShortcut(.cancelAction)
                     Button("I saved them") {
-                        asked = Array(key.words.indices.shuffled().prefix(2)).sorted()
-                        answers = ["", ""]
                         message = nil
                         step = .check
                     }
@@ -149,49 +145,15 @@ struct EncryptionSetup: View {
             }
             .padding(20)
         case .check:
-            VStack(alignment: .leading, spacing: 16) {
-                SheetTitle(title: "Check your recovery words", text: "Enter two of them from what you saved.")
-                Grid(alignment: .leadingFirstTextBaseline, verticalSpacing: 10) {
-                    ForEach(asked.indices, id: \.self) { index in
-                        GridRow {
-                            Text("Word \(asked[index] + 1)")
-                            TextField("Word \(asked[index] + 1)", text: $answers[index])
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled()
-                                .frame(width: 220)
-                        }
-                    }
-                }
-                if let message {
-                    SettingsNote(message, style: Color.statusWarning)
-                }
-                HStack {
-                    if working {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Spacer()
-                    Button("Show the words again") {
-                        step = .words
-                    }
-                    .keyboardShortcut(.cancelAction)
-                    Button("Turn on", action: turnOn)
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(answers.contains { $0.trimmingCharacters(in: .whitespaces).isEmpty } || working)
-                }
+            RecoveryWordCheck(words: key.words, button: "Turn on", working: working, message: message) {
+                step = .words
+            } done: {
+                turnOn()
             }
-            .padding(20)
         }
     }
 
     func turnOn() {
-        let words = key.words
-        for (position, answer) in zip(asked, answers) where RecoveryWords.completed(answer) != words[position] {
-            message = "That isn't word \(position + 1). Check what you saved."
-            return
-        }
         working = true
         message = nil
         let encryption = BackupEncryption(vault: model.vault)
@@ -536,8 +498,8 @@ struct EncryptionSheet: View {
                         if let message {
                             SettingsNote(message, style: Color.statusWarning)
                         }
-                        SettingsNote("Encryption covers backups. The data on this Mac stays readable for you and your AI apps.")
-                        if fileVaultOff {
+                        SettingsNote(model.vault.lock.isOn ? "Your vault lock is on. The same words and passphrase open your vault." : "Encryption covers backups. The data on this Mac stays readable for you and your AI apps.")
+                        if fileVaultOff, !model.vault.lock.isOn {
                             SettingsNote("FileVault is off, so anyone with this Mac in their hands could read that data. Turn it on in System Settings › Privacy & Security.", style: Color.statusWarning)
                         }
                     }

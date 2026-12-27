@@ -374,8 +374,11 @@ struct BackupPlaceSheet: View {
     var encryptionSection: some View {
         Section {
             Toggle("Encrypt backups in this place", isOn: $place.encrypted)
+                .disabled(model.vault.lock.isOn)
         } footer: {
-            if place.encrypted, model.settings.backupEncryption == nil {
+            if model.vault.lock.isOn {
+                SettingsNote("Backups are always encrypted with the vault lock on.")
+            } else if place.encrypted, model.settings.backupEncryption == nil {
                 SettingsNote("Next, you choose a passphrase and get 12 recovery words.")
             } else if !place.encrypted, place.kind.leavesThisMac {
                 SettingsNote("Not encrypted: anyone who can open this place can read your health data.", style: Color.statusWarning)

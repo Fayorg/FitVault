@@ -176,6 +176,16 @@ struct RestoreView: View {
     }
 
     var body: some View {
+        if model.isLocked {
+            LockedView()
+                .frame(width: 720, height: 470)
+                .bringToFront()
+        } else {
+            content
+        }
+    }
+
+    var content: some View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 230)

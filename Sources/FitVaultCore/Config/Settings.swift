@@ -71,6 +71,7 @@ public struct Settings: Codable, Sendable, Hashable {
     public var askBeforeAI: Bool
     public var aiPermissions: [AIPermission]
     public var aiAskingSince: Date?
+    public var confirmsAllow: Bool
     public var connectWebEnabled: Bool
     public var connectWebRequestInterval: Double
     public var connectWebRestoreArchived: Bool
@@ -101,6 +102,7 @@ public struct Settings: Codable, Sendable, Hashable {
         askBeforeAI: Bool = true,
         aiPermissions: [AIPermission] = [],
         aiAskingSince: Date? = nil,
+        confirmsAllow: Bool = false,
         connectWebEnabled: Bool = false,
         connectWebRequestInterval: Double = 1,
         connectWebRestoreArchived: Bool = true,
@@ -130,6 +132,7 @@ public struct Settings: Codable, Sendable, Hashable {
         self.askBeforeAI = askBeforeAI
         self.aiPermissions = aiPermissions
         self.aiAskingSince = aiAskingSince
+        self.confirmsAllow = confirmsAllow
         self.connectWebEnabled = connectWebEnabled
         self.connectWebRequestInterval = connectWebRequestInterval
         self.connectWebRestoreArchived = connectWebRestoreArchived
@@ -166,6 +169,7 @@ public struct Settings: Codable, Sendable, Hashable {
         askBeforeAI = try container.decodeIfPresent(Bool.self, forKey: .askBeforeAI) ?? defaults.askBeforeAI
         aiPermissions = (try? container.decodeIfPresent([AIPermission].self, forKey: .aiPermissions)) ?? []
         aiAskingSince = try? container.decodeIfPresent(Date.self, forKey: .aiAskingSince)
+        confirmsAllow = (try? container.decodeIfPresent(Bool.self, forKey: .confirmsAllow)) ?? defaults.confirmsAllow
         connectWebEnabled = try container.decodeIfPresent(Bool.self, forKey: .connectWebEnabled) ?? defaults.connectWebEnabled
         connectWebRequestInterval = try container.decodeIfPresent(Double.self, forKey: .connectWebRequestInterval) ?? defaults.connectWebRequestInterval
         connectWebRestoreArchived = try container.decodeIfPresent(Bool.self, forKey: .connectWebRestoreArchived) ?? defaults.connectWebRestoreArchived
@@ -250,6 +254,7 @@ public struct Settings: Codable, Sendable, Hashable {
         copy.askBeforeAI = askBeforeAI
         copy.aiPermissions = aiPermissions
         copy.aiAskingSince = aiAskingSince
+        copy.confirmsAllow = confirmsAllow
         return copy
     }
 

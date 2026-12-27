@@ -186,7 +186,9 @@ struct VaultLockTests {
             try FileManager.default.moveItem(at: from, to: to)
         }
 
+        #expect(LockSwitch.isPending(bench.paths))
         #expect(try LockSwitch.finishPending(bench.paths))
+        #expect(!LockSwitch.isPending(bench.paths))
         #expect(try !LockSwitch.finishPending(bench.paths))
         let vault = bench.restarted()
         try await vault.lock.unlock(reason: "open", using: bench.presence)

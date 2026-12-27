@@ -1,6 +1,7 @@
 import AppKit
 import FitVaultCore
 import FitVaultLive
+import FitVaultMCP
 import Foundation
 import GarminPersonalAPI
 import GRDB
@@ -59,6 +60,8 @@ final class AppModel {
     var connectWebDataset: Dataset?
     let watch = WatchConnection()
     let ai = AIRequests()
+    let door: UnlockDesk
+    var lockStep: LockSwitch.Step?
 
     private var downloadEstimate: DownloadEstimate?
     private var syncTask: Task<Void, Never>?
@@ -72,11 +75,21 @@ final class AppModel {
 
     init(vault: Vault = Vault()) {
         self.vault = vault
+        do {
+            try LockSwitch.finishPending(vault.paths)
+        } catch {
+            lastError = "FitVault couldn't finish changing the lock: \(error.localizedDescription)"
+        }
+        door = UnlockDesk(vault: vault)
         settings = (try? vault.loadSettings()) ?? Settings()
     }
 
+    var isLocked: Bool {
+        door.isLocked
+    }
+
     var needsOnboarding: Bool {
-        settings.historyStart == nil || keySource == nil
+        !isLocked && (settings.historyStart == nil || keySource == nil)
     }
 
     var nextSyncAt: Date? {
@@ -89,6 +102,9 @@ final class AppModel {
     var menuBarSymbol: String? {
         if ai.isAsking {
             return "hand.raised.fill"
+        }
+        if isLocked {
+            return "lock.fill"
         }
         if syncing {
             return "arrow.triangle.2.circlepath"
@@ -112,15 +128,12 @@ final class AppModel {
             return
         }
         started = true
-        configureWatch()
-        do {
-            database = try vault.openDatabase()
-        } catch {
-            lastError = "Could not open the vault: \(error.localizedDescription)"
-        }
         startAnsweringAI()
-        keySource = await APIKeyResolver().resolvedSource()
-        await refresh()
+        if isLocked {
+            await door.unlock()
+        } else {
+            await openVault()
+        }
         observeSystem()
         schedulerTask = Task {
             while !Task.isCancelled {
@@ -136,13 +149,39 @@ final class AppModel {
         ai.desk.permissions = settings.aiPermissions
     }
 
-    private func startAnsweringAI() {
+    func openVault() async {
+        reloadSettings()
         if settings.aiAskingSince == nil {
             update { $0.aiAskingSince = Date() }
         }
-        ai.desk.permissions = settings.aiPermissions
-        ai.start(vault: vault, isRestoring: { [weak self] in self?.restoringBackup ?? false }) { [weak self] permissions in
+        do {
+            database = try vault.openDatabase()
+        } catch {
+            lastError = "Could not open the vault: \(error.localizedDescription)"
+        }
+        await refreshKeySource()
+        if vault.lock.isOn {
+            await LockSwitch(vault: vault).removeReadableSecrets()
+        }
+        await refresh()
+    }
+
+    private func startAnsweringAI() {
+        door.opened = { [weak self] in
+            await self?.openVault()
+        }
+        ai.confirm = { [weak self] question in
+            await self?.confirmAllow(question) ?? false
+        }
+        ai.start(vault: vault, door: door) { [weak self] in
+            guard let self, restoringBackup || lockStep != nil else {
+                return nil
+            }
+            return restoringBackup ? "FitVault is restoring a backup. Try again in a few minutes." : "FitVault is changing the lock of your vault. Try again in a few minutes."
+        } save: { [weak self] permissions in
             self?.update { $0.aiPermissions = permissions }
+        } finished: { [weak self] in
+            await self?.refresh()
         }
     }
 
@@ -192,11 +231,11 @@ final class AppModel {
     }
 
     func refreshKeySource() async {
-        keySource = await APIKeyResolver().resolvedSource()
+        keySource = await vault.keyResolver().resolvedSource()
     }
 
     func tick() async {
-        guard !needsOnboarding, !syncing, !connectWebSigningIn, !restoringBackup else {
+        guard !isLocked, !needsOnboarding, !syncing, !connectWebSigningIn, !restoringBackup, lockStep == nil else {
             return
         }
         let due = nextSyncAt.map { $0 <= Date() } ?? true
@@ -262,7 +301,7 @@ final class AppModel {
     }
 
     func sync(backfill: Bool = true) {
-        guard !syncing, !connectWebSigningIn, !restoringBackup, let database else {
+        guard !syncing, !connectWebSigningIn, !restoringBackup, lockStep == nil, let database else {
             return
         }
         guard settings.historyStart != nil else {
@@ -582,18 +621,14 @@ final class AppModel {
 
     func saveKey(_ key: String) async throws -> Date {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        let previous = try Keychain.read(account: Keychain.apiKeyAccount)
-        try Keychain.write(trimmed, account: Keychain.apiKeyAccount)
+        let previous = try vault.apiKey()
+        try vault.saveAPIKey(trimmed)
         do {
             let expiry = try await testKey()
             await refreshKeySource()
             return expiry
         } catch {
-            if let previous {
-                try? Keychain.write(previous, account: Keychain.apiKeyAccount)
-            } else {
-                try? Keychain.delete(account: Keychain.apiKeyAccount)
-            }
+            try? vault.saveAPIKey(previous)
             await refreshKeySource()
             throw error
         }

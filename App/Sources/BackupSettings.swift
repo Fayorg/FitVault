@@ -251,6 +251,8 @@ struct BackupSettings: View {
             Button(savingCopy ? "Saving…" : "Save a copy…") {
                 if model.settings.backupEncryption == nil {
                     saveCopy(encrypted: false)
+                } else if model.vault.lock.isOn {
+                    saveCopy(encrypted: true)
                 } else {
                     choosesCopy = true
                 }
