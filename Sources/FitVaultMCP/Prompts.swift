@@ -60,6 +60,8 @@ enum Prompts {
         return """
         Run my weekly check-in for \(start) to \(end) using the FitVault tools.
 
+        If there is a request_access tool, call it first with data \(ToolCatalog.requestable.joined(separator: ", ")) from \(start.adding(days: -84)) to today, so I'm asked once.
+
         1. Call coaching_context for my goals, plan and notes. If I have no bodyweight goal yet, ask me for one before going further.
         2. Pull the data: weight_trend for the last 12 weeks; weekly_summary for 8 weeks up to \(end); daily_metrics, recovery, list_activities, strength_log and nutrition_log for the last 14 days up to \(end); training_plan for this week and next.
         3. Report briefly:

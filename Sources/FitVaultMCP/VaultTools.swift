@@ -62,17 +62,24 @@ public struct VaultTools: Sendable {
     }
 
     public func call(_ name: String, arguments: [String: Value]?) async -> CallTool.Result {
-        locationSharing.isOn = settings().shareLocationWithAI
-        do {
-            let value = try await dispatch(name, Arguments(arguments))
-            return CallTool.Result(content: [.text(text: Output.json(value), annotations: nil, _meta: nil)], isError: false)
-        } catch let error as ToolError {
-            return CallTool.Result(content: [.text(text: error.message, annotations: nil, _meta: nil)], isError: true)
-        } catch let error as DatabaseError {
-            return CallTool.Result(content: [.text(text: "SQLite error: \(error.message ?? error.description)", annotations: nil, _meta: nil)], isError: true)
-        } catch {
-            return CallTool.Result(content: [.text(text: "Error: \(error.localizedDescription)", annotations: nil, _meta: nil)], isError: true)
+        await answer(name, arguments: arguments).result
+    }
+
+    func answer(_ name: String, arguments: [String: Value]?, withholding keys: [String] = []) async -> ToolAnswer {
+        await ToolAnswer.catching {
+            applySettings()
+            var value = try await dispatch(name, Arguments(arguments))
+            if case .object(var object) = value, !keys.isEmpty {
+                keys.forEach { object[$0] = nil }
+                object["not_shared"] = .string("Left out: \(keys.joined(separator: ", ")). The user wasn't asked about this and no question is open. Call request_access if you need it.")
+                value = .object(object)
+            }
+            return Output.json(value)
         }
+    }
+
+    func applySettings() {
+        locationSharing.isOn = settings().shareLocationWithAI
     }
 
     func dispatch(_ name: String, _ arguments: Arguments) async throws -> Value {
@@ -94,6 +101,7 @@ public struct VaultTools: Sendable {
         case "weekly_checkin": return try weeklyCheckin(arguments)
         case "describe_schema": return try await describeSchema()
         case "run_sql": return try await runSQL(arguments)
+        case "request_access": return ["allowed": true]
         case "log_meal": return try await logMeal(arguments)
         case "log_strength": return try await logStrength(arguments)
         case "set_goal": return try await setGoal(arguments)

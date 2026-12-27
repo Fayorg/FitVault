@@ -231,9 +231,8 @@ extension VaultTools {
         }
     }
 
-    func runSQL(_ arguments: Arguments) async throws -> Value {
+    func checkedSQL(_ arguments: Arguments) throws -> String {
         let sql = try arguments.requiredString("sql")
-        let limit = try limit(arguments, default: 500, max: 2000)
         let keyword = sql.drop { $0.isWhitespace || $0 == "(" }.prefix(6).uppercased()
         guard keyword.hasPrefix("SELECT") || keyword.hasPrefix("WITH") else {
             throw ToolError("Only SELECT queries are allowed.")
@@ -242,6 +241,12 @@ extension VaultTools {
             throw ToolError("ATTACH, DETACH and PRAGMA are not allowed.")
         }
         try LocationPrivacy.check(sql, sharing: locationSharing.isOn)
+        return sql
+    }
+
+    func runSQL(_ arguments: Arguments) async throws -> Value {
+        let sql = try checkedSQL(arguments)
+        let limit = try limit(arguments, default: 500, max: 2000)
         let reader = reader
         return try await withTimeout(sqlTimeout) {
             try await reader.read { db in

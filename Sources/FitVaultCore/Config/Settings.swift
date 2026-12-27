@@ -37,6 +37,22 @@ public enum HistoryChoice: String, Codable, Sendable, CaseIterable {
     }
 }
 
+public struct AIPermission: Codable, Sendable, Hashable, Identifiable {
+    public var client: String
+    public var name: String
+    public var kinds: [String]
+    public var changes: Bool
+
+    public init(client: String, name: String, kinds: [String] = [], changes: Bool = false) {
+        self.client = client
+        self.name = name
+        self.kinds = kinds
+        self.changes = changes
+    }
+
+    public var id: String { client }
+}
+
 public struct Settings: Codable, Sendable, Hashable {
     public var historyChoice: HistoryChoice?
     public var historyStart: CalendarDate?
@@ -52,6 +68,9 @@ public struct Settings: Codable, Sendable, Hashable {
     public var backupWeeklyRetention: Int
     public var apiKeyExpiry: CalendarDate?
     public var shareLocationWithAI: Bool
+    public var askBeforeAI: Bool
+    public var aiPermissions: [AIPermission]
+    public var aiAskingSince: Date?
     public var connectWebEnabled: Bool
     public var connectWebRequestInterval: Double
     public var connectWebRestoreArchived: Bool
@@ -79,6 +98,9 @@ public struct Settings: Codable, Sendable, Hashable {
         backupWeeklyRetention: Int = 8,
         apiKeyExpiry: CalendarDate? = nil,
         shareLocationWithAI: Bool = false,
+        askBeforeAI: Bool = false,
+        aiPermissions: [AIPermission] = [],
+        aiAskingSince: Date? = nil,
         connectWebEnabled: Bool = false,
         connectWebRequestInterval: Double = 1,
         connectWebRestoreArchived: Bool = true,
@@ -105,6 +127,9 @@ public struct Settings: Codable, Sendable, Hashable {
         self.backupWeeklyRetention = backupWeeklyRetention
         self.apiKeyExpiry = apiKeyExpiry
         self.shareLocationWithAI = shareLocationWithAI
+        self.askBeforeAI = askBeforeAI
+        self.aiPermissions = aiPermissions
+        self.aiAskingSince = aiAskingSince
         self.connectWebEnabled = connectWebEnabled
         self.connectWebRequestInterval = connectWebRequestInterval
         self.connectWebRestoreArchived = connectWebRestoreArchived
@@ -138,6 +163,9 @@ public struct Settings: Codable, Sendable, Hashable {
         backupWeeklyRetention = try container.decodeIfPresent(Int.self, forKey: .backupWeeklyRetention) ?? defaults.backupWeeklyRetention
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
         shareLocationWithAI = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithAI) ?? defaults.shareLocationWithAI
+        askBeforeAI = try container.decodeIfPresent(Bool.self, forKey: .askBeforeAI) ?? defaults.askBeforeAI
+        aiPermissions = (try? container.decodeIfPresent([AIPermission].self, forKey: .aiPermissions)) ?? []
+        aiAskingSince = try? container.decodeIfPresent(Date.self, forKey: .aiAskingSince)
         connectWebEnabled = try container.decodeIfPresent(Bool.self, forKey: .connectWebEnabled) ?? defaults.connectWebEnabled
         connectWebRequestInterval = try container.decodeIfPresent(Double.self, forKey: .connectWebRequestInterval) ?? defaults.connectWebRequestInterval
         connectWebRestoreArchived = try container.decodeIfPresent(Bool.self, forKey: .connectWebRestoreArchived) ?? defaults.connectWebRestoreArchived
@@ -200,6 +228,8 @@ public struct Settings: Codable, Sendable, Hashable {
         copy.watchIdentifier = nil
         copy.watchName = nil
         copy.watchPairing = false
+        copy.aiPermissions = []
+        copy.aiAskingSince = nil
         return copy
     }
 
@@ -217,6 +247,9 @@ public struct Settings: Codable, Sendable, Hashable {
         copy.watchCheckSeconds = watchCheckSeconds
         copy.watchPauseMinutes = watchPauseMinutes
         copy.apiKeyExpiry = apiKeyExpiry
+        copy.askBeforeAI = askBeforeAI
+        copy.aiPermissions = aiPermissions
+        copy.aiAskingSince = aiAskingSince
         return copy
     }
 
