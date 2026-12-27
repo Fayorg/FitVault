@@ -62,6 +62,9 @@ public struct ApprovalQuestion: Sendable, Identifiable, Equatable {
 
     public var longer: (hour: String, always: String)? {
         guard isChange else {
+            guard !needs.allSatisfy({ $0.kind == .activityDetails }) else {
+                return ("Allow the details of every activity for 1 hour", "Always allow \(caller.name) to see the details of every activity")
+            }
             let dated = needs.contains { $0.kind.isDated }
             return ("Allow this data for 1 hour\(dated ? ", any date" : "")", "Always allow \(caller.name) to see this data")
         }

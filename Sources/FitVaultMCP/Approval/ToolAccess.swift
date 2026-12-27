@@ -12,8 +12,8 @@ extension VaultTools {
         "read_steps": .steps,
         "read_weight": .weight,
         "list_activities": .activities,
-        "read_activity": .activities,
-        "read_strength": .activities,
+        "read_activity": .activityDetails,
+        "read_strength": .strengthSets,
         "read_food": .food,
         "read_goals": .goals,
         "read_training_plan": .trainingPlan,
@@ -36,7 +36,7 @@ extension VaultTools {
             guard let id = try arguments.int("id") else {
                 throw ToolError("'id' is required.")
             }
-            return try await activityAccess(id)
+            return try await activityAccess(id, showsLocation: settings().shareLocationWithAI)
         case "read_days":
             let range = try range(of: name, arguments)
             return .read(try comparedKinds(arguments).map { DataNeed($0, range) })
@@ -75,6 +75,9 @@ extension VaultTools {
         }
         var needs: [DataNeed] = []
         for item in try arguments.list("data") {
+            guard item.string("kind") != DataKind.activityDetails.rawValue else {
+                throw ToolError("The user is asked for the details of each activity when you call read_activity.")
+            }
             guard let kind = item.string("kind").flatMap(DataKind.init), kind != .everything else {
                 throw ToolError("'kind' can be \(ToolCatalog.requestable.joined(separator: ", ")).")
             }
@@ -101,7 +104,7 @@ extension VaultTools {
         case .status, .sync, .backUp, .backups, .backupPlaces:
             return nil
         case .export(let export):
-            let kind: DataKind = export.format == .fit ? .activities : .everything
+            let kind: DataKind = export.format == .fit ? .activityDetails : .everything
             let subject = export.format == .fit ? "your activities" : nil
             guard export.format.supportsDateRange, export.format != .summary, let from = export.from else {
                 return .read([DataNeed(kind, .any)], subject: subject, savedAs: export.format.shortTitle)
@@ -111,11 +114,11 @@ extension VaultTools {
             if fit.includesLocation, !settings().shareLocationWithAI {
                 throw CommandError(CommandReply.location)
             }
-            return try await activityAccess(fit.id)
+            return try await activityAccess(fit.id, showsLocation: fit.includesLocation)
         }
     }
 
-    private func activityAccess(_ id: Int) async throws -> AccessRequest {
+    private func activityAccess(_ id: Int, showsLocation: Bool) async throws -> AccessRequest {
         let row = try await reader.read { db in
             try Row.fetchOne(db, sql: "SELECT date, name, type_key FROM activity WHERE id = ?", arguments: [id]).map { row in
                 (date: row["date"] as String?, name: row["name"] as String? ?? row["type_key"] as String?)
@@ -125,7 +128,7 @@ extension VaultTools {
             throw ToolError("No activity with id \(id).")
         }
         let name = Self.shortened([row.name ?? "activity"]).first ?? "activity"
-        return .read([DataNeed(.activities, .days(date, date))], subject: "“\(name)” from \(AccessText(today: today).day(date))")
+        return .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: date, showsLocation: showsLocation)))])
     }
 
     private func queryAccess(_ arguments: Arguments) async throws -> AccessRequest? {
@@ -162,7 +165,7 @@ extension VaultTools {
             let sets = try arguments.list("sets").map { set in
                 "\(try set.int("reps") ?? 0) × \(Self.number(try set.double("weight_kg") ?? 0)) kg"
             }
-            return change(.activities, "log strength sets", [
+            return change(.strengthSets, "log strength sets", [
                 "\(try arguments.requiredString("exercise")), \(text.day(date))",
                 sets.joined(separator: ", "),
                 arguments.string("notes") ?? "",
@@ -233,7 +236,7 @@ extension VaultTools {
         "grocery_list": (.mealPlan, "a grocery list", "week_start", "items_md"),
         "note": (.notes, "a note", "date", "text"),
         "meal_log": (.food, "a logged meal", "date", "description"),
-        "strength_log": (.activities, "a strength set", "date", "exercise || ', ' || reps || ' × ' || weight_kg || ' kg'"),
+        "strength_log": (.strengthSets, "a strength set", "date", "exercise || ', ' || reps || ' × ' || weight_kg || ' kg'"),
     ]
 
     private func row(_ table: String, id: Int, _ text: AccessText) async throws -> String {

@@ -11,7 +11,7 @@ struct DayColumns {
 
 extension VaultTools {
     static let week = "date(d.date, '-6 days', 'weekday 1')"
-    static let comparable: [DataKind] = [.sleep, .heartRate, .stress, .steps, .weight, .activities, .food]
+    static let comparable: [DataKind] = [.sleep, .heartRate, .stress, .steps, .weight, .activities, .strengthSets, .food]
 
     static let dayColumns: [DataKind: [DayColumns]] = [
         .sleep: [DayColumns(
@@ -46,18 +46,16 @@ extension VaultTools {
             day: ["weight_kg", "weight_avg7_kg"],
             week: ["ROUND(AVG(weight_kg), 2) AS avg_weight_kg", "ROUND(AVG(weight_kg) - LAG(AVG(weight_kg)) OVER (ORDER BY \(week)), 2) AS weight_change_kg"]
         )],
-        .activities: [
-            DayColumns(
-                source: "SELECT date, GROUP_CONCAT(type_key, ',') AS activities, COUNT(*) AS sessions, SUM(type_key LIKE '%strength%') AS strength_sessions, SUM(duration_s) / 60.0 AS training_min FROM activity GROUP BY date",
-                day: ["activities", "ROUND(training_min, 1) AS training_min"],
-                week: ["COALESCE(SUM(sessions), 0) AS sessions", "COALESCE(SUM(strength_sessions), 0) AS strength_sessions", "ROUND(COALESCE(SUM(training_min), 0), 1) AS training_min"]
-            ),
-            DayColumns(
-                source: "SELECT date, SUM(reps * weight_kg) AS strength_volume_kg FROM strength_log GROUP BY date",
-                day: ["ROUND(strength_volume_kg, 1) AS strength_volume_kg"],
-                week: ["ROUND(COALESCE(SUM(strength_volume_kg), 0), 1) AS strength_volume_kg"]
-            ),
-        ],
+        .activities: [DayColumns(
+            source: "SELECT date, GROUP_CONCAT(type_key, ',') AS activities, COUNT(*) AS sessions, SUM(type_key LIKE '%strength%') AS strength_sessions, SUM(duration_s) / 60.0 AS training_min FROM activity GROUP BY date",
+            day: ["activities", "ROUND(training_min, 1) AS training_min"],
+            week: ["COALESCE(SUM(sessions), 0) AS sessions", "COALESCE(SUM(strength_sessions), 0) AS strength_sessions", "ROUND(COALESCE(SUM(training_min), 0), 1) AS training_min"]
+        )],
+        .strengthSets: [DayColumns(
+            source: "SELECT date, SUM(reps * weight_kg) AS strength_volume_kg FROM strength_log GROUP BY date",
+            day: ["ROUND(strength_volume_kg, 1) AS strength_volume_kg"],
+            week: ["ROUND(COALESCE(SUM(strength_volume_kg), 0), 1) AS strength_volume_kg"]
+        )],
         .food: [DayColumns(
             source: "SELECT date, kcal AS kcal_eaten, protein_g, carbs_g, fat_g FROM v_nutrition_daily",
             day: ["kcal_eaten", "protein_g", "carbs_g", "fat_g"],

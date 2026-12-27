@@ -139,8 +139,20 @@ struct ToolAccessTests {
             }
             for statement in sql {
                 let used = try await harness.database.writer.read { try Self.kinds(of: statement, $0) }
-                #expect(Set(used).subtracting(needs.map(\.kind)).isEmpty, "\(name) \(arguments) reads \(used): \(statement)")
+                let allowed = needs.map(\.kind) + Self.alsoReads(name, statement)
+                #expect(Set(used).subtracting(allowed).isEmpty, "\(name) \(arguments) reads \(used): \(statement)")
             }
+        }
+    }
+
+    static func alsoReads(_ tool: String, _ sql: String) -> [DataKind] {
+        switch tool {
+        case "read_activity" where sql.contains(/WHERE (activity_)?id = 1\b/):
+            return [.activities, .strengthSets]
+        case "read_strength" where sql.contains("SELECT a.date, e.") && sql.matches(of: /\ba\.(\w+)/).allSatisfy({ ["date", "id"].contains($0.1) }):
+            return [.activities]
+        default:
+            return []
         }
     }
 
@@ -195,7 +207,7 @@ struct ToolAccessTests {
     @Test("Every kind can be asked for, and has its own tool")
     func everyKind() {
         #expect(Set(VaultTools.kinds.values).union([.everything]) == Set(DataKind.allCases))
-        #expect(Set(ToolCatalog.requestable).union(["everything"]) == Set(DataKind.allCases.map(\.rawValue)))
+        #expect(Set(ToolCatalog.requestable).union(["everything", "activity_details"]) == Set(DataKind.allCases.map(\.rawValue)))
         #expect(VaultTools.dayColumns.keys.count == VaultTools.comparable.count)
         for tool in VaultTools.kinds.keys {
             #expect(ToolCatalog.readTools.contains { $0.name == tool }, "\(tool)")
@@ -223,8 +235,9 @@ struct ToolAccessTests {
         ("read_stress", ["from": "yesterday"], "see your stress and Body Battery from the last 2 days"),
         ("read_steps", ["from": "today"], "see your steps and calories burned from today"),
         ("read_weight", ["from": "2025-12-01", "to": "2026-01-31"], "see your weight and body composition from 1 Dec 2025 to 31 Jan"),
-        ("list_activities", [:], "see your activities and strength sets from the last 30 days"),
-        ("read_activity", ["id": 1], "see “Upper” from yesterday"),
+        ("list_activities", [:], "see your activity list from the last 30 days"),
+        ("read_activity", ["id": 1], "see all details of “Upper” from yesterday"),
+        ("read_strength", ["from": "today"], "see your strength sets from today"),
         ("read_goals", [:], "see your goals"),
         ("read_profile", [:], "see your profile and fitness level"),
         ("read_training_plan", [:], "see your training plan for 9 Dec to 30 Dec"),
@@ -235,6 +248,7 @@ struct ToolAccessTests {
         ("read_days", ["data": ["weight"], "by": "week", "from": "2026-12-10"], "see your weight and body composition from the last 10 days"),
         ("read_days", ["data": ["food", "sleep"]], "see 2 kinds of your data"),
         ("run_sql", ["sql": "SELECT kcal FROM nutrition_daily"], "run its own query on your food and water from any date"),
+        ("run_sql", ["sql": "SELECT name FROM workout_step"], "run its own query on your activity details from any date"),
         ("run_sql", ["sql": "SELECT target FROM goal"], "run its own query on your goals"),
         ("run_sql", ["sql": "SELECT steps FROM daily_summary"], "run its own query on your steps and calories burned from any date"),
         ("run_sql", ["sql": "SELECT * FROM daily_summary"], "run its own query on 4 kinds of your data"),
@@ -261,7 +275,56 @@ struct ToolAccessTests {
             ["kind": "sleep", "from": "today"],
             ["kind": "training_plan"],
         ]])
+        #expect(headline(asked) == "see 4 kinds of your data")
         #expect(lines(asked) == ["Sleep | 1 Dec to 2 Dec", "Sleep | last night", "Weight and body composition | the last 30 days", "Goals", "Training plan | 9 Dec to 30 Dec"])
+    }
+
+    @Test("The list opens no details, and the details of one activity open no other")
+    func activities() async throws {
+        let harness = try await harness()
+        try await harness.database.writer.write { db in
+            try db.execute(sql: "INSERT INTO activity (id, date, name) VALUES (7, '2026-12-15', 'Evening run')")
+        }
+        func access(_ name: String, _ arguments: [String: Value] = [:]) async throws -> AccessRequest {
+            try #require(try await harness.tools.access(to: name, arguments: arguments))
+        }
+        let now = Date()
+        let list = try await access("list_activities")
+        let sets = try await access("read_strength")
+        let upper = try await access("read_activity", ["id": 1])
+        let zoomed = try await access("read_activity", ["id": 1, "max_points": 500])
+        let run = try await access("read_activity", ["id": 7])
+        func opened(_ choice: ApprovalChoice, _ request: AccessRequest) -> [Bool] {
+            var book = ApprovalBook()
+            book.record(choice, for: request, client: "a", name: "A", now: now)
+            return [list, sets, upper, zoomed, run].map { book.standing(of: $0, client: "a", now: now) == .allowed }
+        }
+        for choice in [ApprovalChoice.allow, .allowForAnHour, .allowAlways] {
+            #expect(opened(choice, list) == [true, false, false, false, false])
+            #expect(opened(choice, sets) == [false, true, false, false, false])
+        }
+        #expect(opened(.allow, upper) == [false, false, true, true, false])
+        #expect(opened(.allowForAnHour, upper) == [false, false, true, true, true])
+        #expect(opened(.allowAlways, upper) == [false, false, true, true, true])
+        #expect(opened(.allow, .read([DataNeed(.everything, .any)])) == [true, true, true, true, true])
+    }
+
+    @Test("Sharing GPS positions is part of the question about an activity")
+    func location() async throws {
+        let hidden = try await harness().tools.access(to: "read_activity", arguments: ["id": 1])
+        let harness = try Harness(settings: Settings(shareLocationWithAI: true))
+        try await harness.seed()
+        let shown = try await harness.tools.access(to: "read_activity", arguments: ["id": 1])
+        let text = AccessText(today: day("2026-12-16"))
+        #expect(hidden.flatMap(text.includes)?.hasSuffix("GPS positions are left out.") == true)
+        #expect(shown.flatMap(text.includes)?.hasSuffix("GPS positions are included if there are any.") == true)
+        #expect(headline(hidden) == headline(shown))
+        var book = ApprovalBook()
+        let now = Date()
+        book.record(.allow, for: try #require(hidden), client: "a", name: "A", now: now)
+        #expect(book.standing(of: try #require(shown), client: "a", now: now) == .unknown)
+        book.record(.allow, for: try #require(shown), client: "a", name: "A", now: now)
+        #expect(book.standing(of: try #require(hidden), client: "a", now: now) == .allowed)
     }
 
     @Test("Changes show what will be written, replaced or deleted")
@@ -310,6 +373,7 @@ struct ToolAccessTests {
         ("read_days", ["data": ["sleep"], "by": "month"]),
         ("request_access", ["data": ["sleep"]]),
         ("request_access", ["data": [["kind": "everything"]]]),
+        ("request_access", ["data": [["kind": "activity_details"]]]),
         ("request_access", ["data": []]),
         ("request_access", ["data": [["kind": "sleep"], ["from": "today"]]]),
     ] as [(String, [String: Value])])
@@ -334,7 +398,9 @@ struct ToolAccessTests {
         ("SELECT date FROM hrv UNION SELECT date FROM activity", [.heartRate, .activities]),
         ("SELECT value FROM json_each('[1,2]')", []),
         ("SELECT * FROM raw_payload JOIN sleep", [.everything]),
-        ("SELECT * FROM v_week", [.sleep, .heartRate, .steps, .weight, .activities, .food]),
+        ("SELECT * FROM v_week", [.sleep, .heartRate, .steps, .weight, .activities, .strengthSets, .food]),
+        ("SELECT * FROM exercise_set JOIN activity", [.activities, .strengthSets]),
+        ("SELECT * FROM activity_file", [.activityDetails]),
         ("SELECT date, stress_avg, steps FROM daily_summary", [.stress, .steps]),
         ("SELECT date FROM daily_summary WHERE resting_hr > 60", [.heartRate]),
         ("SELECT hydration_ml FROM daily_summary", [.food]),
@@ -394,7 +460,8 @@ struct ToolAccessTests {
             "Heart rate and HRV | the last 59 days",
             "Stress and Body Battery | the last 59 days",
             "Weight and body composition | the last 87 days",
-            "Activities and strength sets | the last 59 days",
+            "Activity list | the last 59 days",
+            "Strength sets | the last 59 days",
             "Food and water | the last 59 days",
             "Goals",
             "Training plan | 7 Dec to 27 Dec",

@@ -20,6 +20,10 @@ private func change(_ kind: DataKind, _ title: String, _ name: String, deletes: 
     .change(DataChange(kind: kind, deletes: deletes, title: title, lines: [name], fingerprint: name))
 }
 
+private func details(_ id: Int, _ name: String, showsLocation: Bool = false) -> AccessRequest {
+    .read([DataNeed(.activityDetails, .activity(OneActivity(id: id, name: name, date: today, showsLocation: showsLocation)))])
+}
+
 @Suite("Answers that are remembered")
 struct ApprovalBookTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -307,9 +311,10 @@ struct ApprovalQuestionTests {
             ApprovalQuestion.questions(pending(requests.map { (claude, $0) }))[0].longer.map { [$0.hour, $0.always] }
         }
         #expect(longer([nights(7)]) == ["Allow this data for 1 hour, any date", "Always allow Claude to see this data"])
+        #expect(longer([details(1, "Upper")]) == ["Allow the details of every activity for 1 hour", "Always allow Claude to see the details of every activity"])
         #expect(longer([.read([DataNeed(.goals, .undated)])]) == ["Allow this data for 1 hour", "Always allow Claude to see this data"])
         #expect(longer([meal("Oats"), meal("Rice")]) == ["Allow changes to your food log for 1 hour", "Always allow Claude to change your food log"])
-        #expect(longer([change(.activities, "log strength sets", "Squat")])?.last == "Always allow Claude to change your strength sets")
+        #expect(longer([change(.strengthSets, "log strength sets", "Squat")])?.last == "Always allow Claude to change your strength sets")
         #expect(longer([meal("Oats"), change(.notes, "add a note", "Tired")]) == ["Allow changes like these for 1 hour", "Always allow Claude to make changes like these"])
         #expect(longer([change(.food, "delete a meal", "Oats", deletes: true)]) == nil)
         #expect(longer([meal("Rice"), change(.food, "delete a meal", "Oats", deletes: true)])?.last == "Always allow Claude to change your food log")
@@ -324,6 +329,21 @@ struct ApprovalQuestionTests {
         #expect(includes([nights(7), nights(1)]) == DataKind.sleep.includes)
         #expect(includes([nights(7), nights(7, .weight)]) == nil)
         #expect(includes([meal("Oats")]) == nil)
-        #expect(includes([.read([DataNeed(.activities, .days(today, today))], subject: "“Upper” from today")])?.hasPrefix("Everything your watch recorded") == true)
+        #expect(includes([details(1, "Upper"), details(2, "Run", showsLocation: true)])?.hasSuffix("GPS positions are included if there are any.") == true)
+        #expect(includes([details(1, "Upper"), nights(7)]) == nil)
+    }
+
+    @Test("Several activities are named one by one")
+    func activities() {
+        func question(_ requests: [AccessRequest]) -> [String] {
+            let question = ApprovalQuestion.questions(pending(requests.map { (claude, $0) }))[0]
+            return [question.headline(text)] + question.items(text).flatMap(\.lines).map { [$0.text, $0.detail].compactMap { $0 }.joined(separator: " | ") }
+        }
+        #expect(question([details(1, "Upper")]) == ["see all details of “Upper” from today"])
+        #expect(question([details(1, "Upper"), details(1, "Upper", showsLocation: true)]) == ["see all details of “Upper” from today"])
+        #expect(question([details(1, "Upper"), details(2, "Run")]) == ["see all details of 2 activities", "“Upper” | today", "“Run” | today"])
+        #expect(question([nights(1), details(1, "Upper"), details(2, "Run", showsLocation: true)]) == [
+            "see 2 kinds of your data", "Sleep | last night", "All details of “Upper” | today", "All details of “Run” with GPS positions | today",
+        ])
     }
 }

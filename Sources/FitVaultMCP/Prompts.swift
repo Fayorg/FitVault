@@ -82,7 +82,7 @@ enum Prompts {
         let fortnight = days(start.adding(days: -7), last)
         let notes = days(start.adding(days: -21), last)
         let plans = days(start, max(end, last.monday.adding(days: 6)).adding(days: 7))
-        let compared: [DataKind] = [.sleep, .heartRate, .stress, .activities, .food]
+        let compared: [DataKind] = [.sleep, .heartRate, .stress, .activities, .strengthSets, .food]
         let kinds: Value = .array(compared.map { .string($0.rawValue) })
         let access: [(DataKind, [String: Value])] = [(.weight, weight)] + compared.map { ($0, weeks) }
             + [(.goals, [:]), (.notes, notes), (.trainingPlan, plans), (.mealPlan, plans)]

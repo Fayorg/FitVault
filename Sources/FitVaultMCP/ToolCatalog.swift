@@ -15,14 +15,14 @@ enum ToolCatalog {
 
     static let all: [Tool] = readTools + writeTools
 
-    static let requestable = DataKind.allCases.filter { $0 != .everything }.map(\.rawValue)
+    static let requestable = DataKind.allCases.filter { $0 != .everything && $0 != .activityDetails }.map(\.rawValue)
 
     static let duringDay = "Adds the values during the day (default false). At most 3 days, default today"
 
     static let requestAccess = Tool(
         name: "request_access",
         title: "Ask for access",
-        description: "Ask the user once for several kinds of data, before calling the tools that read them, so they see one question instead of one per tool. Ask only for what you need and for the shortest period. goals and profile have no dates. A night has the date it ended on, so last night is today.",
+        description: "Ask the user once for several kinds of data, before calling the tools that read them, so they see one question instead of one per tool. Ask only for what you need and for the shortest period. goals and profile have no dates. A night has the date it ended on, so last night is today. The details of an activity can't be asked for in advance: read_activity asks for each one.",
         inputSchema: Schema.object([
             "data": Schema.list(of: Schema.object([
                 "kind": Schema.choice(requestable, "Kind of data"),
@@ -93,7 +93,7 @@ enum ToolCatalog {
         Tool(
             name: "list_activities",
             title: "List activities",
-            description: "Recorded activities with their ids, newest first. Default: the last 30 days, 50 activities.",
+            description: "A preview of the recorded activities, newest first: id, name, type, time, distance, calories, average heart rate and training load. Allowing the list doesn't allow read_activity. Default: the last 30 days, 50 activities.",
             inputSchema: Schema.object([
                 "from": from,
                 "to": to,
@@ -105,7 +105,7 @@ enum ToolCatalog {
         Tool(
             name: "read_activity",
             title: "One activity",
-            description: "One activity: Garmin's summary and sets (with edits made in Garmin Connect), the workout, sets the user logged, and under recorded what the watch saved in its FIT file. The file gives summary, laps and sets by default; ask for more with sections. For the time series, add records or set max_points, from_s, to_s or fields. GPS positions are left out unless the user shares locations in FitVault Settings.",
+            description: "All details of one activity. The user is asked for each activity, so read only the ones you need. Garmin's summary and sets (with edits made in Garmin Connect), the workout, sets the user logged, and under recorded what the watch saved in its FIT file. The file gives summary, laps and sets by default; ask for more with sections. For the time series, add records or set max_points, from_s, to_s or fields. GPS positions are left out unless the user shares locations in FitVault Settings.",
             inputSchema: Schema.object([
                 "id": Schema.integer("Activity id, from list_activities"),
                 "sections": Schema.list(of: Schema.choice(fitSections, "Section"), "Parts of the file to return (default summary, laps, sets)"),
