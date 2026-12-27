@@ -6,6 +6,7 @@ public enum BackupError: Error, LocalizedError, Sendable, Hashable {
     case encryptionNotSetUp
     case keyMissing
     case wrongPassphrase
+    case wordsOnly
     case wrongWords
     case passphraseTooShort
     case locked(BackupKeyHeader)
@@ -28,15 +29,17 @@ public enum BackupError: Error, LocalizedError, Sendable, Hashable {
         case .encryptionNotSetUp:
             return "Turn on encryption first."
         case .keyMissing:
-            return "This Mac no longer has the key for encrypted backups. Enter your passphrase or recovery words in Settings › Backups."
+            return "This Mac no longer has the key for encrypted backups. Enter your password or recovery words in Settings › Backups."
         case .wrongPassphrase:
-            return "That passphrase doesn't open this backup."
+            return "That password doesn't open this backup."
+        case .wordsOnly:
+            return "This backup opens only with your 12 recovery words."
         case .wrongWords:
             return "These recovery words belong to other backups."
         case .passphraseTooShort:
             return "Use at least \(Self.minimumPassphrase) characters."
         case .locked:
-            return "This backup is encrypted. Enter its passphrase or recovery words."
+            return "This backup is encrypted. Enter its password or recovery words."
         case .damaged(let detail):
             return "This backup is damaged and can't be used: \(detail)"
         case .notABackup:

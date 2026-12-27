@@ -20,8 +20,16 @@ public struct BackupKeyHeader: Codable, Sendable, Hashable {
     public var format: Int
     public var keyID: String
     public var passphrase: PassphraseLock
+    public var wordsOnly: Bool?
+
+    public var hasPassword: Bool {
+        wordsOnly != true
+    }
 
     public func unlock(passphrase text: String) throws -> BackupKey {
+        guard hasPassword else {
+            throw BackupError.wordsOnly
+        }
         guard format == 1, passphrase.method == Self.method, Self.allowedIterations.contains(passphrase.iterations) else {
             throw BackupError.newerVersion(nil)
         }
@@ -118,6 +126,18 @@ public struct BackupKey: Sendable, Hashable {
         let wrapping = try BackupKeyHeader.wrappingKey(passphrase, salt: salt, iterations: iterations)
         let wrapped = try AES.KeyWrap.wrap(SymmetricKey(data: secret), using: wrapping)
         return BackupKeyHeader(format: 1, keyID: id, passphrase: .init(method: BackupKeyHeader.method, iterations: iterations, salt: salt, wrapped: wrapped))
+    }
+}
+
+extension BackupKey {
+    func header(for password: LockPassword, iterations: Int) throws -> BackupKeyHeader {
+        switch password {
+        case .password(let text):
+            return try locked(with: text, iterations: iterations)
+        case .pin:
+            let unused = BackupKeyHeader.PassphraseLock(method: BackupKeyHeader.method, iterations: iterations, salt: SymmetricKey(size: .bits256).data, wrapped: SymmetricKey(size: .init(bitCount: (Self.secretLength + 8) * 8)).data)
+            return BackupKeyHeader(format: 1, keyID: id, passphrase: unused, wordsOnly: true)
+        }
     }
 }
 
@@ -290,7 +310,11 @@ public struct BackupKeyring: Sendable {
         return key
     }
 
+    static func text(_ key: BackupKey) -> String {
+        key.secret.base64EncodedString()
+    }
+
     public func save(_ key: BackupKey) throws {
-        try secrets.write(key.secret.base64EncodedString(), account: Self.account(key.id), label: "FitVault backup encryption key")
+        try secrets.write(Self.text(key), account: Self.account(key.id), label: "FitVault backup encryption key")
     }
 }

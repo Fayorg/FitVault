@@ -32,7 +32,7 @@ public struct Vault: Sendable {
         self.paths = paths
         self.keychain = keychain
         self.connectWebTransport = connectWebTransport
-        lock = VaultLock(paths: paths)
+        lock = VaultLock(paths: paths, keychain: keychain)
         unlockedConnectWebStore = connectWebStore
     }
 

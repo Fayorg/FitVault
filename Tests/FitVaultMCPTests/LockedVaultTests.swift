@@ -48,7 +48,7 @@ private final class FakeDoor: PresenceGuard, @unchecked Sendable {
             throw VaultLockError.cancelled
         }
         guard let key = lock.withLock({ keys[wrapped.key] }) else {
-            throw VaultLockError.wrongMac
+            throw VaultLockError.touchIDChanged
         }
         return key
     }
@@ -78,8 +78,14 @@ private final class Printed: @unchecked Sendable {
 }
 
 @MainActor
+private final class Moment {
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+}
+
+@MainActor
 private final class LockedHarness {
     static let words = BackupKey.random()
+    static let password = "correct horse battery"
 
     let presence = FakeDoor()
     let app: Vault
@@ -107,11 +113,11 @@ private final class LockedHarness {
         writer.define(local: 0, global: 0, fields: [FITWriter.Field(0, .enumeration), FITWriter.Field(4, .uint32)])
         writer.write(local: 0, [.int(4), .int(1_165_042_800)])
         try first.activityFiles.write(FITWriter.zip(name: "5_ACTIVITY.fit", contents: writer.data()), id: 5)
-        try BackupEncryption(vault: first, secrets: first.secrets, iterations: 1000).turnOn(Self.words, passphrase: "correct horse battery")
-        try await LockSwitch(vault: first, presence: presence, keyFile: root.appendingPathComponent("no-key")).turnOn(database: database)
+        try BackupEncryption(vault: first, secrets: first.secrets, iterations: 1000).turnOn(Self.words, password: .password(Self.password))
+        try await LockSwitch(vault: first, guards: LockGuards(presence: presence), keyFile: root.appendingPathComponent("no-key")).turnOn(LockSetup(password: .password(Self.password), touchID: true), database: database)
         app = Self.vault(paths)
         outside = Self.vault(paths)
-        door = UnlockDesk(vault: app, presence: presence, patience: patience)
+        door = UnlockDesk(vault: app, guards: LockGuards(presence: presence), patience: patience)
         door.opened = { [weak self] in self?.opened += 1 }
         let guarded = GuardedVault(desk: desk, vault: app, door: door, patience: patience)
         listener = try AppListener(at: paths.aiSocket) { command, request, pid, print in
@@ -169,7 +175,7 @@ struct LockedVaultTests {
         }
         #expect(try await harness.run(.status).code == 0)
         #expect(harness.presence.reasons.count == 2)
-        #expect(harness.presence.reasons.last?.hasPrefix("unlock your vault, because Claude Code") == true)
+        #expect(harness.presence.reasons.last?.hasPrefix("unlock FitVault, because Claude Code") == true)
         #expect(harness.opened == 1)
         #expect(!harness.door.isLocked)
     }
@@ -187,7 +193,7 @@ struct LockedVaultTests {
         #expect(harness.presence.reasons.count == 2)
         harness.presence.reply = .yes
         await harness.door.unlock()
-        #expect(harness.presence.reasons.last == "unlock your vault")
+        #expect(harness.presence.reasons.last == "unlock FitVault")
         #expect(try await harness.run(.status).code == 0)
     }
 
@@ -203,6 +209,60 @@ struct LockedVaultTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(!harness.door.isLocked)
+    }
+
+    @Test("When Touch ID is cancelled, the app asks for the password, and closing that window refuses")
+    func passwordWindow() async throws {
+        let harness = try await LockedHarness()
+        defer { harness.remove() }
+        var windows = 0
+        harness.door.askForPassword = { windows += 1 }
+        harness.presence.reply = .no
+        let waiting = Task { try await harness.ask() }
+        for _ in 0..<500 where windows == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(windows == 1)
+        #expect(harness.door.isAsking)
+        #expect(harness.door.caller != nil)
+        harness.door.refuse()
+        #expect(try await waiting.value == .failure(ApprovalReply.locked))
+        #expect(!harness.door.isAsking)
+
+        await harness.door.unlock()
+        #expect(windows == 2)
+        try await harness.door.unlock(with: .password(LockedHarness.password))
+        #expect(!harness.door.isLocked)
+        #expect(!harness.door.isAsking)
+        #expect(harness.opened == 1)
+    }
+
+    @Test("After five wrong passwords, each new try has to wait longer")
+    func wrongTries() async throws {
+        let harness = try await LockedHarness()
+        defer { harness.remove() }
+        let clock = Moment()
+        let door = UnlockDesk(vault: harness.app, guards: LockGuards(presence: harness.presence), now: { clock.now })
+        func attempt(_ text: String) async -> VaultLockError? {
+            do {
+                try await door.unlock(with: .password(text))
+                return nil
+            } catch {
+                return error as? VaultLockError
+            }
+        }
+        for _ in 0..<5 {
+            #expect(await attempt("wrong") == .wrongPassword)
+        }
+        #expect(await attempt(LockedHarness.password) == .tooManyTries(seconds: 30))
+        clock.now += 31
+        #expect(await attempt("wrong") == .wrongPassword)
+        #expect(await attempt(LockedHarness.password) == .tooManyTries(seconds: 60))
+        clock.now += 61
+        #expect(await attempt(LockedHarness.password) == nil)
+        await #expect(throws: VaultLockError.wrongPassword) { try await door.confirm(.password("wrong")) }
+        try await door.confirm(.password(LockedHarness.password))
+        #expect(UnlockDesk.pause(9) == 900)
     }
 
     @Test("Recovery words open the vault in the app, wrong ones don't")

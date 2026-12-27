@@ -5,11 +5,12 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case account
     case data
     case watch
+    case security
     case backups
     case aiApps = "ai-apps"
 
     static let garmin: [SettingsPane] = [.account, .data, .watch]
-    static let fitVault: [SettingsPane] = [.backups, .aiApps]
+    static let fitVault: [SettingsPane] = [.security, .backups, .aiApps]
 
     var id: String { rawValue }
 
@@ -19,6 +20,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .account: return "Account"
         case .data: return "Data"
         case .watch: return "Watch"
+        case .security: return "Security"
         case .backups: return "Backups"
         case .aiApps: return "AI apps"
         }
@@ -30,6 +32,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .account: return "person.fill"
         case .data: return "internaldrive.fill"
         case .watch: return "heart.fill"
+        case .security: return "lock.fill"
         case .backups: return "clock.arrow.circlepath"
         case .aiApps: return "sparkles"
         }
@@ -41,6 +44,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .account: return .indigo
         case .data: return .blue
         case .watch: return .pink
+        case .security: return .teal
         case .backups: return .green
         case .aiApps: return .purple
         }
@@ -100,6 +104,7 @@ struct SettingsView: View {
         case .account: AccountSettings()
         case .data: DataSettings()
         case .watch: WatchSettings()
+        case .security: SecuritySettings()
         case .backups: BackupSettings()
         case .aiApps: AIAppsSettings()
         }

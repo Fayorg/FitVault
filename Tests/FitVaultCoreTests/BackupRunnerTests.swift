@@ -91,7 +91,7 @@ struct BackupRunnerTests {
         try bench.addRemote(encrypted: true)
         #expect(try await bench.runner.run(["nas"]).problems["nas"]?.kind == .needsYou)
         let key = BackupKey.random()
-        try bench.encryption.turnOn(key, passphrase: "correct horse battery")
+        try bench.encryption.turnOn(key, password: .password("correct horse battery"))
         let report = try await bench.runner.run(["nas"])
         #expect(report.problems.isEmpty)
         #expect(bench.remoteFiles() == ["2026-12-14T120000Z-encrypted.fitvault", "files", "keys.json", "mac.json"])
@@ -241,7 +241,7 @@ struct BackupRunnerTests {
         _ = try await bench.oldBackup(in: folder, day: "2026-12-10")
         try bench.vault.updateSettings { $0.setBackupPlace(.folder(folder.path)) }
         _ = try await bench.runner.run(["folder"])
-        try bench.encryption.turnOn(.random(), passphrase: "correct horse battery")
+        try bench.encryption.turnOn(.random(), password: .password("correct horse battery"))
         try bench.vault.updateSettings {
             var place = $0.backupPlace("folder")!
             place.encrypted = true
@@ -304,9 +304,9 @@ struct BackupRunnerTests {
         try await bench.seed()
         try bench.addRemote(encrypted: true)
         let key = BackupKey.random()
-        try bench.encryption.turnOn(key, passphrase: "the first passphrase")
+        try bench.encryption.turnOn(key, password: .password("the first passphrase"))
         _ = try await bench.runner.run(["nas"])
-        try bench.encryption.changePassphrase("the second passphrase")
+        try bench.encryption.change(.password("the second passphrase"))
         #expect(try bench.encryption.currentKey() == key)
         bench.setToday("2026-12-15")
         _ = try await bench.runner.run(["nas"])
@@ -319,7 +319,7 @@ struct BackupRunnerTests {
             _ = try await bench.restorer.open(.place(place, oldest), unlock: .passphrase("something else"))
         }
 
-        try bench.encryption.turnOn(.random(), passphrase: "the third passphrase")
+        try bench.encryption.turnOn(.random(), password: .password("the third passphrase"))
         bench.setToday("2026-12-16")
         _ = try await bench.runner.run(["nas"])
         let backups = try await bench.places.backups(in: place)

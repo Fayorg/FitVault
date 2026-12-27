@@ -32,7 +32,7 @@ struct VaultLockTests {
         #expect(settings.backupPlaces.count == 2)
         #expect(settings.backupPlaces.allSatisfy { $0.encrypted })
         #expect(settings.historyStart == CalendarDate("2026-01-01"))
-        #expect(bench.presence.reasons.current == ["lock your vault"])
+        #expect(bench.presence.reasons.current == ["unlock FitVault with your fingerprint"])
     }
 
     @Test("Another program can't read a locked vault")
@@ -52,48 +52,51 @@ struct VaultLockTests {
         await #expect(throws: VaultLockError.locked) { try await other.connectWebStore.load() }
     }
 
-    @Test("Touch ID, the recovery words and the passphrase each open it after a restart")
+    @Test("Touch ID, the recovery words and the password each open it after a restart")
     func unlock() async throws {
         let bench = try await LockBench()
         _ = try await bench.turnOn()
 
         let touched = bench.restarted()
-        try await touched.lock.unlock(reason: "open", using: bench.presence)
+        try await touched.lock.unlock(.touchID("open"), using: bench.guards)
         #expect(!touched.lock.isLocked)
         #expect(try await touched.openDatabase().writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM meal_log") } == 1)
 
         let words = bench.restarted()
-        try words.lock.unlock(with: .words(bench.backupKey.words), using: bench.presence)
+        try await words.lock.unlock(.words(bench.backupKey.words), using: bench.guards)
         #expect(try words.activityFiles.read(8) == Data("activity file 8".utf8))
 
-        let passphrase = bench.restarted()
-        try passphrase.lock.unlock(with: .passphrase(bench.passphrase), using: bench.presence)
-        #expect(try passphrase.loadSettings().askBeforeAI)
+        let password = bench.restarted()
+        #expect(password.lock.method == LockMethod(kind: .password, touchID: true))
+        try await password.lock.unlock(.password(bench.passphrase), using: bench.guards)
+        #expect(try password.loadSettings().askBeforeAI)
     }
 
-    @Test("Wrong words, a wrong passphrase or no touch leave it locked")
+    @Test("Wrong words, a wrong password or no touch leave it locked")
     func staysLocked() async throws {
         let bench = try await LockBench()
         _ = try await bench.turnOn()
         let vault = bench.restarted()
-        #expect(throws: BackupError.wrongWords) { try vault.lock.unlock(with: .words(BackupKey.random().words), using: bench.presence) }
-        #expect(throws: BackupError.wrongPassphrase) { try vault.lock.unlock(with: .passphrase("not the passphrase"), using: bench.presence) }
+        await #expect(throws: VaultLockError.wrongWords) { try await vault.lock.unlock(.words(BackupKey.random().words), using: bench.guards) }
+        await #expect(throws: VaultLockError.wrongPassword) { try await vault.lock.unlock(.password("not the password"), using: bench.guards) }
         bench.presence.allowed.withValue { $0 = false }
-        await #expect(throws: VaultLockError.cancelled) { try await vault.lock.unlock(reason: "open", using: bench.presence) }
-        await #expect(throws: VaultLockError.wrongMac) { try await vault.lock.unlock(reason: "open", using: FakePresence()) }
+        await #expect(throws: VaultLockError.cancelled) { try await vault.lock.unlock(.touchID("open"), using: bench.guards) }
+        await #expect(throws: VaultLockError.touchIDChanged) { try await vault.lock.unlock(.touchID("open"), using: LockGuards(presence: FakePresence(), pin: FakePINGuard())) }
         #expect(vault.lock.isLocked)
     }
 
-    @Test("The recovery words set up Touch ID again on a new Mac")
+    @Test("The password or recovery words set up Touch ID again after new fingerprints or on a new Mac")
     func newMac() async throws {
         let bench = try await LockBench()
         _ = try await bench.turnOn()
-        let mac = FakePresence()
-        let vault = bench.restarted()
-        try vault.lock.unlock(with: .words(bench.backupKey.words), using: mac)
-        let later = bench.restarted()
-        try await later.lock.unlock(reason: "open", using: mac)
-        #expect(try later.loadSettings().historyStart != nil)
+        for way in [VaultUnlock.words(bench.backupKey.words), .password(bench.passphrase)] {
+            let mac = LockGuards(presence: FakePresence(), pin: FakePINGuard())
+            await #expect(throws: VaultLockError.touchIDChanged) { try await bench.restarted().lock.unlock(.touchID("open"), using: mac) }
+            try await bench.restarted().lock.unlock(way, using: mac)
+            let later = bench.restarted()
+            try await later.lock.unlock(.touchID("open"), using: mac)
+            #expect(try later.loadSettings().historyStart != nil)
+        }
     }
 
     @Test("Turning the lock off gives everything back")
@@ -105,7 +108,7 @@ struct VaultLockTests {
         try bench.vault.secrets.write("new-password", account: "backup-place-nas", label: "")
         try bench.vault.activityFiles.write(Data("activity file 9".utf8), id: 9)
 
-        try await bench.lockSwitch.turnOff(database: database)
+        try await bench.lockSwitch.turnOff(.touchID("turn off"), database: database)
 
         #expect(!bench.vault.lock.isOn)
         #expect(bench.bench.keychain.accounts == secrets)
@@ -123,7 +126,7 @@ struct VaultLockTests {
     func refused() async throws {
         let bench = try await LockBench()
         bench.presence.allowed.withValue { $0 = false }
-        await #expect(throws: VaultLockError.cancelled) { try await bench.lockSwitch.turnOn(database: bench.bench.database) }
+        await #expect(throws: VaultLockError.cancelled) { try await bench.lockSwitch.turnOn(bench.setup, database: bench.bench.database) }
         #expect(!bench.vault.lock.isOn)
         #expect(try await bench.bench.count("meal_log") == 1)
         #expect(!FileManager.default.fileExists(atPath: bench.paths.lockSwitch.path))
@@ -131,37 +134,37 @@ struct VaultLockTests {
         bench.presence.allowed.withValue { $0 = true }
         let database = try await bench.turnOn()
         bench.presence.allowed.withValue { $0 = false }
-        await #expect(throws: VaultLockError.cancelled) { try await bench.lockSwitch.turnOff(database: database) }
+        await #expect(throws: VaultLockError.cancelled) { try await bench.lockSwitch.turnOff(.touchID("turn off"), database: database) }
         #expect(bench.vault.lock.isOn)
         #expect(try LockBench.readable(in: bench.paths.root).isEmpty)
     }
 
-    @Test("It can't be locked without recovery words, without a Secure Enclave, twice, or during a sync")
+    @Test("It can't be locked without recovery words, without Touch ID when that was chosen, twice, or during a sync")
     func notPossible() async throws {
         let bench = try await LockBench()
         do {
             let sync = try SyncLock(url: bench.paths.syncLock)
             defer { withExtendedLifetime(sync) {} }
-            await #expect(throws: VaultLockError.busy) { try await bench.lockSwitch.turnOn(database: bench.bench.database) }
+            await #expect(throws: VaultLockError.busy) { try await bench.lockSwitch.turnOn(bench.setup, database: bench.bench.database) }
         }
         var none = FakePresence()
         none.isAvailable = false
-        let unavailable = LockSwitch(vault: bench.vault, presence: none, keyFile: bench.keyFile)
-        await #expect(throws: VaultLockError.unavailable) { try await unavailable.stageLocked(bench.bench.database) }
+        let unavailable = bench.lockSwitch(LockGuards(presence: none, pin: FakePINGuard()))
+        await #expect(throws: VaultLockError.noTouchID) { try await unavailable.stageLocked(bench.setup, bench.bench.database) }
 
         let plain = try BackupBench()
-        let noWords = LockSwitch(vault: plain.vault, presence: bench.presence, keyFile: bench.keyFile)
-        await #expect(throws: BackupError.encryptionNotSetUp) { try await noWords.turnOn(database: plain.database) }
+        let noWords = LockSwitch(vault: plain.vault, guards: bench.guards, keyFile: bench.keyFile)
+        await #expect(throws: BackupError.encryptionNotSetUp) { try await noWords.turnOn(bench.setup, database: plain.database) }
 
         let database = try AppDatabase.open(at: bench.paths.database)
-        try await bench.lockSwitch.turnOn(database: bench.bench.database)
-        await #expect(throws: VaultLockError.alreadyOn) { try await bench.lockSwitch.stageLocked(database) }
+        try await bench.lockSwitch.turnOn(bench.setup, database: bench.bench.database)
+        await #expect(throws: VaultLockError.alreadyOn) { try await bench.lockSwitch.stageLocked(bench.setup, database) }
     }
 
     @Test("Stopping before the new copy is ready keeps the old vault")
     func interruptedEarly() async throws {
         let bench = try await LockBench()
-        _ = try await bench.lockSwitch.stageLocked(bench.bench.database)
+        _ = try await bench.lockSwitch.stageLocked(bench.setup, bench.bench.database)
         try FileManager.default.removeItem(at: bench.paths.lockSwitch.appendingPathComponent(LockSwitch.marker))
         #expect(try !LockSwitch.finishPending(bench.paths))
         let vault = bench.restarted()
@@ -174,7 +177,7 @@ struct VaultLockTests {
     func interruptedLate(moved: Int) async throws {
         let bench = try await LockBench()
         let before = try await LockBench.rows(bench.bench.database)
-        _ = try await bench.lockSwitch.stageLocked(bench.bench.database)
+        _ = try await bench.lockSwitch.stageLocked(bench.setup, bench.bench.database)
         try bench.bench.database.writer.close()
         let staging = Paths(root: bench.paths.lockSwitch)
         let moves = [(staging.lockFile, bench.paths.lockFile), (staging.sealedSettings, bench.paths.sealedSettings), (staging.database, bench.paths.database)]
@@ -191,11 +194,11 @@ struct VaultLockTests {
         #expect(!LockSwitch.isPending(bench.paths))
         #expect(try !LockSwitch.finishPending(bench.paths))
         let vault = bench.restarted()
-        try await vault.lock.unlock(reason: "open", using: bench.presence)
+        try await vault.lock.unlock(.touchID("open"), using: bench.guards)
         #expect(try await LockBench.rows(vault.openDatabase()) == before)
         #expect(try LockBench.readable(in: bench.paths.root).isEmpty)
         #expect(!bench.bench.keychain.accounts.isEmpty)
-        await LockSwitch(vault: vault, presence: bench.presence, keyFile: bench.keyFile).removeReadableSecrets()
+        await LockSwitch(vault: vault, guards: bench.guards, keyFile: bench.keyFile).removeReadableSecrets()
         #expect(bench.bench.keychain.accounts.isEmpty)
         #expect(try vault.secrets.read(Keychain.apiKeyAccount) == "made-up-garmin-key")
     }
@@ -217,7 +220,7 @@ struct VaultLockTests {
         }
         var locked = false
         do {
-            _ = try await lockSwitch.stageLocked(bench.bench.database)
+            _ = try await lockSwitch.stageLocked(bench.setup, bench.bench.database)
             locked = true
         } catch VaultLockError.busy {
         }
@@ -234,21 +237,20 @@ struct VaultLockTests {
         }
     }
 
-    @Test("A new passphrase and new recovery words open the locked vault too")
+    @Test("A new password and new recovery words open the locked vault too")
     func newWords() async throws {
         let bench = try await LockBench()
         _ = try await bench.turnOn()
-        let encryption = BackupEncryption(vault: bench.vault, secrets: bench.vault.secrets, iterations: BackupBench.testIterations)
-        try encryption.changePassphrase("another passphrase")
+        try bench.encryption.change(.password("another password"))
         let first = bench.restarted()
-        #expect(throws: BackupError.wrongPassphrase) { try first.lock.unlock(with: .passphrase(bench.passphrase), using: bench.presence) }
-        try first.lock.unlock(with: .passphrase("another passphrase"), using: bench.presence)
+        await #expect(throws: VaultLockError.wrongPassword) { try await first.lock.unlock(.password(bench.passphrase), using: bench.guards) }
+        try await first.lock.unlock(.password("another password"), using: bench.guards)
 
         let fresh = BackupKey.random()
-        try encryption.turnOn(fresh, passphrase: "a third passphrase")
+        try bench.encryption.turnOn(fresh, password: .password("a third password"))
         let second = bench.restarted()
-        #expect(throws: BackupError.wrongWords) { try second.lock.unlock(with: .words(bench.backupKey.words), using: bench.presence) }
-        try second.lock.unlock(with: .words(fresh.words), using: bench.presence)
+        await #expect(throws: VaultLockError.wrongWords) { try await second.lock.unlock(.words(bench.backupKey.words), using: bench.guards) }
+        try await second.lock.unlock(.words(fresh.words), using: bench.guards)
         #expect(try second.secrets.accounts(BackupKeyring.prefix).count == 3)
     }
 
@@ -271,7 +273,7 @@ struct VaultLockTests {
         #expect(await tokens.load()?.value == "made-up-token")
         #expect(try LockBench.readable(in: bench.paths.root, texts: ["made-up-token"]).isEmpty)
 
-        try await bench.lockSwitch.turnOff(database: database)
+        try await bench.lockSwitch.turnOff(.touchID("turn off"), database: database)
         #expect(try await bench.vault.unlockedConnectWebStore.load() == session)
         #expect(try bench.bench.keychain.read(LockedTokenStore.account) == nil)
     }
@@ -290,7 +292,7 @@ struct VaultLockTests {
         let newer = try #require(try UpgradeCopy.saveIfNeeded(database.writer, at: bench.paths.database))
         #expect(UpgradeCopy.copies(in: folder).count == 2)
         #expect(try LockBench.readable(in: bench.paths.root).isEmpty)
-        try await bench.lockSwitch.turnOff(database: database)
+        try await bench.lockSwitch.turnOff(.touchID("turn off"), database: database)
         let queue = try DatabaseQueue(path: newer.path)
         #expect(try await queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM meal_log") } == 1)
     }
@@ -316,6 +318,99 @@ struct VaultLockTests {
         _ = try await bench.turnOn()
         try Data("{\"format\": 2}".utf8).write(to: bench.paths.lockFile)
         let vault = bench.restarted()
-        await #expect(throws: VaultLockError.newerVersion) { try await vault.lock.unlock(reason: "open", using: bench.presence) }
+        await #expect(throws: VaultLockError.newerVersion) { try await vault.lock.unlock(.touchID("open"), using: bench.guards) }
+    }
+
+    @Test("A PIN opens the vault only with this Mac's Keychain and Secure Enclave")
+    func pin() async throws {
+        let bench = try await LockBench()
+        let database = try await bench.turnOn(LockSetup(password: .pin("4821")))
+        #expect(try LockBench.readable(in: bench.paths.root).isEmpty)
+        #expect(bench.bench.keychain.accounts.count == 1)
+        let vault = bench.restarted()
+        #expect(vault.lock.method == LockMethod(kind: .pin(digits: 4), touchID: false))
+        await #expect(throws: VaultLockError.wrongPIN) { try await vault.lock.unlock(.password("4822"), using: bench.guards) }
+        await #expect(throws: VaultLockError.noTouchID) { try await vault.lock.unlock(.touchID("open"), using: bench.guards) }
+        #expect(vault.lock.isLocked)
+        try await vault.lock.unlock(.password("4821"), using: bench.guards)
+        #expect(try vault.activityFiles.read(7) == Data("activity file 7".utf8))
+
+        let elsewhere = Vault(paths: bench.paths, keychain: MemorySecretStore(), connectWebStore: bench.vault.unlockedConnectWebStore)
+        await #expect(throws: VaultLockError.pinUnavailable) { try await elsewhere.lock.unlock(.password("4821"), using: bench.guards) }
+        try await elsewhere.lock.unlock(.words(bench.backupKey.words), using: bench.guards)
+        #expect(try elsewhere.loadSettings().historyStart != nil)
+
+        try await bench.lockSwitch.turnOff(.password("4821"), database: database)
+        #expect(!bench.bench.keychain.accounts.contains { $0.hasPrefix(PINLock.prefix) })
+        #expect(try bench.vault.loadSettings().backupEncryption?.hasPassword == false)
+    }
+
+    @Test("Changing between a password and a PIN keeps the vault open and removes the old one")
+    func change() async throws {
+        let bench = try await LockBench()
+        _ = try await bench.turnOn()
+        try bench.encryption.change(.pin("482193"))
+        #expect(bench.vault.lock.method == LockMethod(kind: .pin(digits: 6), touchID: true))
+        await #expect(throws: VaultLockError.wrongPIN) { try await bench.restarted().lock.unlock(.password(bench.passphrase), using: bench.guards) }
+        try await bench.restarted().lock.unlock(.password("482193"), using: bench.guards)
+        try await bench.restarted().lock.unlock(.touchID("open"), using: bench.guards)
+
+        try bench.encryption.change(.pin("7777"))
+        #expect(bench.bench.keychain.accounts.count == 1)
+        await #expect(throws: VaultLockError.wrongPIN) { try await bench.restarted().lock.unlock(.password("482193"), using: bench.guards) }
+
+        try bench.encryption.change(.password("back to a password"))
+        #expect(bench.bench.keychain.accounts.isEmpty)
+        try await bench.restarted().lock.unlock(.password("back to a password"), using: bench.guards)
+        #expect(try bench.vault.loadSettings().backupEncryption?.hasPassword == true)
+        #expect(throws: VaultLockError.badPIN) { try bench.encryption.change(.pin("123")) }
+        try await bench.restarted().lock.unlock(.password("back to a password"), using: bench.guards)
+    }
+
+    @Test("Touch ID can be turned on and off later")
+    func touchID() async throws {
+        let bench = try await LockBench()
+        _ = try await bench.turnOn(LockSetup(password: .password(bench.passphrase)))
+        #expect(bench.presence.reasons.current.isEmpty)
+        bench.presence.allowed.withValue { $0 = false }
+        await #expect(throws: VaultLockError.cancelled) { try await bench.vault.lock.setTouchID(true, using: bench.guards) }
+        #expect(bench.vault.lock.method?.touchID == false)
+        bench.presence.allowed.withValue { $0 = true }
+        try await bench.vault.lock.setTouchID(true, using: bench.guards)
+        try await bench.restarted().lock.unlock(.touchID("open"), using: bench.guards)
+        try await bench.vault.lock.setTouchID(false, using: bench.guards)
+        await #expect(throws: VaultLockError.noTouchID) { try await bench.restarted().lock.unlock(.touchID("open"), using: bench.guards) }
+        try await bench.restarted().lock.unlock(.password(bench.passphrase), using: bench.guards)
+    }
+
+    @Test("A new vault gets its password, recovery words and lock in one step")
+    func firstPassword() async throws {
+        let bench = try BackupBench()
+        try await bench.seed()
+        let key = BackupKey.random()
+        let guards = LockGuards(presence: FakePresence(), pin: FakePINGuard())
+        let lockSwitch = LockSwitch(vault: bench.vault, guards: guards, keyFile: bench.paths.root.appendingPathComponent("no-key"), iterations: BackupBench.testIterations)
+        let bad = LockGuards(presence: FakePresence(), pin: FakePINGuard(isAvailable: false))
+        await #expect(throws: VaultLockError.pinUnavailable) {
+            try await LockSwitch(vault: bench.vault, guards: bad, keyFile: lockSwitch.keyFile, iterations: 1000).turnOn(LockSetup(password: .pin("4821"), newKey: key), database: bench.database)
+        }
+        #expect(!bench.vault.lock.isOn)
+        #expect(bench.keychain.accounts.isEmpty)
+        #expect(try bench.vault.loadSettings().backupEncryption == nil)
+
+        try await lockSwitch.turnOn(LockSetup(password: .pin("4821"), newKey: key), database: bench.database)
+        #expect(try BackupEncryption(vault: bench.vault).currentKey() == key)
+        #expect(try bench.vault.loadSettings().recoveryWordsSavedAt != nil)
+        #expect(bench.keychain.accounts.count == 1)
+    }
+
+    @Test("Without the lock, only a password can protect backups")
+    func pinNeedsLock() throws {
+        let bench = try BackupBench()
+        #expect(throws: VaultLockError.pinNeedsLock) { try bench.encryption.turnOn(.random(), password: .pin("4821")) }
+        #expect(LockPassword.isPIN("0000"))
+        #expect(!LockPassword.isPIN("123"))
+        #expect(!LockPassword.isPIN("1234567"))
+        #expect(!LockPassword.isPIN("12a4"))
     }
 }

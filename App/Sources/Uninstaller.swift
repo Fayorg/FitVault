@@ -107,7 +107,7 @@ enum Uninstaller {
                 steps.append("Delete \(AppLocation.display(paths.root)).")
             }
         }
-        let backupAccounts = (try? Keychain.accounts(prefix: BackupKeyring.prefix)) ?? []
+        let backupAccounts = [BackupKeyring.prefix, PINLock.prefix].flatMap { (try? Keychain.accounts(prefix: $0)) ?? [] }
         for account in [Keychain.apiKeyAccount, KeychainConnectWebSessionStore.account] + backupAccounts {
             do {
                 try Keychain.delete(account: account)

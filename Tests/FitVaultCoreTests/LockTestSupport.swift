@@ -23,8 +23,21 @@ struct FakePresence: PresenceGuard {
         do {
             return try PresenceWrapping.unwrap(lock) { try key.sharedSecretFromKeyAgreement(with: $0) }
         } catch {
-            throw VaultLockError.wrongMac
+            throw VaultLockError.touchIDChanged
         }
+    }
+}
+
+struct FakePINGuard: PINGuard {
+    var isAvailable = true
+
+    func makeKey() throws -> Data {
+        P256.KeyAgreement.PrivateKey().rawRepresentation
+    }
+
+    func agreement(_ key: Data) throws -> Agreement {
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: key)
+        return { try key.sharedSecretFromKeyAgreement(with: $0) }
     }
 }
 
@@ -41,7 +54,7 @@ struct LockBench {
         bench = try BackupBench(mac: mac)
         keyFile = bench.paths.root.deletingLastPathComponent().appendingPathComponent("key-\(UUID().uuidString)")
         try await bench.seed()
-        try bench.encryption.turnOn(backupKey, passphrase: passphrase)
+        try bench.encryption.turnOn(backupKey, password: .password(passphrase))
         try bench.keychain.write("made-up-garmin-key", account: Keychain.apiKeyAccount, label: "")
         try bench.addRemote()
         try bench.keychain.write("made-up-password", account: "backup-place-nas", label: "")
@@ -51,12 +64,28 @@ struct LockBench {
     var paths: Paths { bench.paths }
     var vault: Vault { bench.vault }
 
-    var lockSwitch: LockSwitch {
-        LockSwitch(vault: vault, presence: presence, keyFile: keyFile)
+    var guards: LockGuards {
+        LockGuards(presence: presence, pin: FakePINGuard())
     }
 
-    func turnOn() async throws -> AppDatabase {
-        try await lockSwitch.turnOn(database: bench.database)
+    var setup: LockSetup {
+        LockSetup(password: .password(passphrase), touchID: true)
+    }
+
+    var lockSwitch: LockSwitch {
+        lockSwitch(guards)
+    }
+
+    var encryption: BackupEncryption {
+        BackupEncryption(vault: vault, secrets: vault.secrets, guards: guards, iterations: BackupBench.testIterations)
+    }
+
+    func lockSwitch(_ guards: LockGuards) -> LockSwitch {
+        LockSwitch(vault: vault, guards: guards, keyFile: keyFile, iterations: BackupBench.testIterations)
+    }
+
+    func turnOn(_ setup: LockSetup? = nil) async throws -> AppDatabase {
+        try await lockSwitch.turnOn(setup ?? self.setup, database: bench.database)
         return try vault.openDatabase()
     }
 

@@ -4,6 +4,18 @@ import Foundation
 import GarminPersonalAPI
 import GRDB
 
+public struct LockSetup: Sendable {
+    public var password: LockPassword
+    public var newKey: BackupKey?
+    public var touchID: Bool
+
+    public init(password: LockPassword, newKey: BackupKey? = nil, touchID: Bool = false) {
+        self.password = password
+        self.newKey = newKey
+        self.touchID = touchID
+    }
+}
+
 public struct LockSwitch: Sendable {
     public enum Step: Sendable, Hashable {
         case confirming
@@ -24,22 +36,28 @@ public struct LockSwitch: Sendable {
     static let marker = "ready.json"
 
     let vault: Vault
-    let presence: any PresenceGuard
+    let guards: LockGuards
     let keyFile: URL
+    let iterations: Int
 
-    public init(vault: Vault, presence: any PresenceGuard = SecureEnclaveGuard(), keyFile: URL = FileAPIKeyProvider.defaultURL) {
+    public init(vault: Vault, guards: LockGuards = LockGuards(), keyFile: URL = FileAPIKeyProvider.defaultURL) {
+        self.init(vault: vault, guards: guards, keyFile: keyFile, iterations: BackupKeyHeader.iterations)
+    }
+
+    init(vault: Vault, guards: LockGuards, keyFile: URL, iterations: Int) {
         self.vault = vault
-        self.presence = presence
+        self.guards = guards
         self.keyFile = keyFile
+        self.iterations = iterations
     }
 
     private var paths: Paths { vault.paths }
     private var staging: Paths { Paths(root: vault.paths.lockSwitch) }
 
-    public func turnOn(database: AppDatabase, onStep: @escaping @Sendable (Step) -> Void = { _ in }) async throws {
+    public func turnOn(_ setup: LockSetup, database: AppDatabase, onStep: @escaping @Sendable (Step) -> Void = { _ in }) async throws {
         let running = try takeLocks()
         defer { withExtendedLifetime(running) {} }
-        let key = try await stageLocked(database, onStep)
+        let key = try await stageLocked(setup, database, onStep)
         onStep(.finishing)
         try? database.writer.close()
         try Self.finishPending(paths)
@@ -47,27 +65,27 @@ public struct LockSwitch: Sendable {
         await removeReadableSecrets()
     }
 
-    func stageLocked(_ database: AppDatabase, _ onStep: @escaping @Sendable (Step) -> Void = { _ in }) async throws -> VaultKey {
+    func stageLocked(_ setup: LockSetup, _ database: AppDatabase, _ onStep: @escaping @Sendable (Step) -> Void = { _ in }) async throws -> VaultKey {
         guard !vault.lock.isOn else {
             throw VaultLockError.alreadyOn
         }
-        guard presence.isAvailable else {
-            throw VaultLockError.unavailable
-        }
         var settings = try vault.loadSettings()
-        guard let header = settings.backupEncryption else {
-            throw BackupError.encryptionNotSetUp
-        }
-        let backupKey = try BackupEncryption(vault: vault).currentKey()
+        let backupKey = try setup.newKey ?? BackupEncryption(vault: vault).currentKey()
         onStep(.confirming)
+        let iterations = iterations
+        let header = try await Task.detached(priority: .userInitiated) {
+            try backupKey.header(for: setup.password, iterations: iterations)
+        }.value
         let key = VaultKey.random()
-        let wrapped = try presence.wrap(key)
-        guard try await presence.unwrap(wrapped, reason: "lock your vault") == key else {
-            throw VaultLockError.wrongMac
-        }
+        let presence = setup.touchID ? try await VaultLock.tested(key, guards.presence, reason: "unlock FitVault with your fingerprint") : nil
         try prepareStaging()
+        var pin: PINLock?
         do {
-            try VaultLockFile(key: key, presence: wrapped, backupKey: backupKey, header: header).save(to: staging.lockFile)
+            if case .pin(let digits) = setup.password {
+                pin = try await makePIN(digits, for: key)
+            }
+            try VaultLockFile(key: key, presence: presence, pin: pin, backupKey: backupKey, header: header).save(to: staging.lockFile)
+            settings.setBackupEncryption(header)
             settings.backupPlaces = settings.backupPlaces.map {
                 var place = $0
                 place.encrypted = true
@@ -78,7 +96,8 @@ public struct LockSwitch: Sendable {
                 settings.aiAskingSince = Date()
             }
             try settings.save(sealed: staging.sealedSettings, key: key)
-            let secrets = try await readableSecrets(settings)
+            var secrets = try await readableSecrets(settings)
+            secrets[BackupKeyring.account(backupKey.id)] = BackupKeyring.text(backupKey)
             try VaultSecretStore.save(secrets, to: staging.sealedSecrets, key: key)
             guard try VaultSecretStore.load(staging.sealedSecrets, key: key) == secrets else {
                 throw VaultLockError.notTheSame("the saved passwords differ")
@@ -92,20 +111,26 @@ public struct LockSwitch: Sendable {
             try await commit(database, to: key, target: .locked)
         } catch {
             discardUnfinished()
+            pin?.discard(vault.keychain)
             throw error
         }
         return key
     }
 
-    public func turnOff(database: AppDatabase, onStep: @escaping @Sendable (Step) -> Void = { _ in }) async throws {
+    private func makePIN(_ pin: String, for key: VaultKey) async throws -> PINLock {
+        let keychain = vault.keychain
+        let guardian = guards.pin
+        return try await Task.detached(priority: .userInitiated) {
+            try PINLock.make(pin, for: key, keychain: keychain, using: guardian)
+        }.value
+    }
+
+    public func turnOff(_ way: VaultUnlock, database: AppDatabase, onStep: @escaping @Sendable (Step) -> Void = { _ in }) async throws {
         let file = try VaultLockFile.load(from: paths.lockFile)
-        guard let wrapped = file.presence else {
-            throw VaultLockError.wrongMac
-        }
         let running = try takeLocks()
         defer { withExtendedLifetime(running) {} }
         onStep(.confirming)
-        let key = try file.checked(await presence.unwrap(wrapped, reason: "turn off the lock"))
+        let key = try await file.open(way, keychain: vault.keychain, using: guards)
         try prepareStaging()
         do {
             try vault.loadSettings().save(to: staging.settings)
@@ -125,6 +150,7 @@ public struct LockSwitch: Sendable {
         try? database.writer.close()
         vault.lock.hold(nil)
         try Self.finishPending(paths)
+        file.pin?.discard(vault.keychain)
     }
 
     private func takeLocks() throws -> [SyncLock] {

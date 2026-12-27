@@ -1,3 +1,4 @@
+import BackupStores
 import CryptoKit
 import Foundation
 import LocalAuthentication
@@ -39,12 +40,12 @@ public struct SecureEnclaveGuard: PresenceGuard {
     public init() {}
 
     public var isAvailable: Bool {
-        SecureEnclave.isAvailable && LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+        SecureEnclave.isAvailable && LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
 
     public func wrap(_ key: VaultKey) throws -> PresenceLock {
-        guard isAvailable, let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence], nil) else {
-            throw VaultLockError.unavailable
+        guard isAvailable, let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil) else {
+            throw VaultLockError.noTouchID
         }
         let enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
         return try PresenceWrapping.wrap(key, for: enclave.publicKey, blob: enclave.dataRepresentation)
@@ -54,17 +55,18 @@ public struct SecureEnclaveGuard: PresenceGuard {
         try await Task.detached(priority: .userInitiated) {
             let context = LAContext()
             context.localizedReason = reason
+            context.localizedFallbackTitle = ""
             defer { context.invalidate() }
             let enclave: SecureEnclave.P256.KeyAgreement.PrivateKey
             do {
                 enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: lock.key, authenticationContext: context)
             } catch {
-                throw VaultLockError.wrongMac
+                throw VaultLockError.touchIDChanged
             }
             do {
                 return try PresenceWrapping.unwrap(lock) { try enclave.sharedSecretFromKeyAgreement(with: $0) }
             } catch {
-                throw Self.isCancelled(error) ? VaultLockError.cancelled : VaultLockError.wrongMac
+                throw Self.isCancelled(error) ? VaultLockError.cancelled : VaultLockError.touchIDChanged
             }
         }.value
     }
@@ -95,13 +97,19 @@ public struct VaultLockFile: Codable, Sendable, Hashable {
     public var format: Int
     public var keyID: String
     public var presence: PresenceLock?
+    public var pin: PINLock?
     public var recovery: Recovery
 
-    init(key: VaultKey, presence: PresenceLock?, backupKey: BackupKey, header: BackupKeyHeader) throws {
+    init(key: VaultKey, presence: PresenceLock?, pin: PINLock?, backupKey: BackupKey, header: BackupKeyHeader) throws {
         format = Self.currentFormat
         keyID = key.id
         self.presence = presence
+        self.pin = pin
         recovery = try Self.recovery(key, backupKey: backupKey, header: header)
+    }
+
+    var method: LockMethod {
+        LockMethod(kind: pin.map { .pin(digits: $0.digits) } ?? .password, touchID: presence != nil)
     }
 
     static func recovery(_ key: VaultKey, backupKey: BackupKey, header: BackupKeyHeader) throws -> Recovery {
@@ -143,12 +151,41 @@ public struct VaultLockFile: Codable, Sendable, Hashable {
         return key
     }
 
-    func open(_ unlock: BackupUnlock) throws -> VaultKey {
-        guard let backupKey = try unlock.key(for: recovery.header, keyring: BackupKeyring(secrets: NoSecrets())),
-              let secret = try? AES.KeyWrap.unwrap(recovery.wrapped, using: Self.wrappingKey(backupKey))
-        else {
-            throw VaultLockError.damaged("the recovery words don't open it")
+    func open(_ way: VaultUnlock, keychain: any SecretStore, using guards: LockGuards) async throws -> VaultKey {
+        if case .touchID(let reason) = way {
+            guard let presence else {
+                throw VaultLockError.noTouchID
+            }
+            return try checked(await guards.presence.unwrap(presence, reason: reason))
         }
-        return try checked(VaultKey(secret))
+        return try await Task.detached(priority: .userInitiated) {
+            try checked(key(way, keychain: keychain, using: guards))
+        }.value
+    }
+
+    private func key(_ way: VaultUnlock, keychain: any SecretStore, using guards: LockGuards) throws -> VaultKey {
+        let backupKey: BackupKey
+        switch way {
+        case .touchID:
+            throw VaultLockError.noTouchID
+        case .password(let text):
+            if let pin {
+                return try pin.open(text, keychain: keychain, using: guards.pin)
+            }
+            do {
+                backupKey = try recovery.header.unlock(passphrase: text)
+            } catch BackupError.wrongPassphrase, BackupError.wordsOnly {
+                throw VaultLockError.wrongPassword
+            }
+        case .words(let words):
+            backupKey = try BackupKey(words: words)
+            guard backupKey.id == recovery.header.keyID else {
+                throw VaultLockError.wrongWords
+            }
+        }
+        guard let secret = try? AES.KeyWrap.unwrap(recovery.wrapped, using: Self.wrappingKey(backupKey)) else {
+            throw VaultLockError.damaged("the recovery key doesn't open it")
+        }
+        return VaultKey(secret)
     }
 }

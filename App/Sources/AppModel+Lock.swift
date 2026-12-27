@@ -8,21 +8,45 @@ extension AppModel {
         database != nil && !syncing && !backingUp && !restoringBackup && !connectWebSigningIn && lockStep == nil
     }
 
+    var encryption: BackupEncryption {
+        BackupEncryption(vault: vault, guards: door.guards)
+    }
+
     func unlock() async {
         await door.unlock()
         await tick()
     }
 
-    func turnLockOn() async throws {
+    func turnLockOn(_ setup: LockSetup) async throws {
         try await changeLock { lock, database, onStep in
-            try await lock.turnOn(database: database, onStep: onStep)
+            try await lock.turnOn(setup, database: database, onStep: onStep)
         }
     }
 
-    func turnLockOff() async throws {
-        try await changeLock { lock, database, onStep in
-            try await lock.turnOff(database: database, onStep: onStep)
+    func turnLockOff(_ way: VaultUnlock) async throws {
+        try await door.counted {
+            try await changeLock { lock, database, onStep in
+                try await lock.turnOff(way, database: database, onStep: onStep)
+            }
         }
+    }
+
+    func setPassword(_ password: LockPassword, newKey: BackupKey? = nil) async throws {
+        let encryption = encryption
+        try await Task.detached(priority: .userInitiated) {
+            if let newKey {
+                try encryption.turnOn(newKey, password: password)
+            } else {
+                try encryption.change(password)
+            }
+        }.value
+        reloadSettings()
+        door.check()
+    }
+
+    func setTouchID(_ isOn: Bool) async throws {
+        defer { door.check() }
+        try await vault.lock.setTouchID(isOn, using: door.guards)
     }
 
     private func changeLock(_ change: (LockSwitch, AppDatabase, @escaping @Sendable (LockSwitch.Step) -> Void) async throws -> Void) async throws {
@@ -33,7 +57,7 @@ extension AppModel {
         self.database = nil
         defer { lockStep = nil }
         do {
-            try await change(LockSwitch(vault: vault), database) { step in
+            try await change(LockSwitch(vault: vault, guards: door.guards), database) { step in
                 Task { @MainActor in
                     if self.lockStep != nil {
                         self.lockStep = step
@@ -70,6 +94,20 @@ extension AppModel {
             }
         }
         return (readable, unchecked)
+    }
+
+    func encryptBackups(in places: [BackupPlace]) async {
+        update { settings in
+            for var place in places {
+                place.encrypted = true
+                settings.setBackupPlace(place)
+            }
+        }
+        for place in places {
+            var encrypted = place
+            encrypted.encrypted = true
+            await placeSaved(encrypted, previous: place)
+        }
     }
 
     func confirmAllow(_ question: ApprovalQuestion) async -> Bool {

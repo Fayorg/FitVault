@@ -210,6 +210,13 @@ public struct Settings: Codable, Sendable, Hashable {
         backupPlaces.first { $0.id == id }
     }
 
+    mutating func setBackupEncryption(_ header: BackupKeyHeader) {
+        if backupEncryption?.keyID != header.keyID {
+            recoveryWordsSavedAt = Date()
+        }
+        backupEncryption = header
+    }
+
     public mutating func setBackupPlace(_ place: BackupPlace) {
         if let index = backupPlaces.firstIndex(where: { $0.id == place.id }) {
             backupPlaces[index] = place

@@ -293,21 +293,23 @@ struct BackupCommand: AsyncParsableCommand {
     }
 
     struct Encryption: AsyncParsableCommand {
+        static let inApp = "Settings > Security"
+
         static let configuration = CommandConfiguration(
             commandName: "encryption",
             abstract: "Set up encryption for backups.",
-            subcommands: [Status.self, On.self, ChangePassphrase.self, Words.self],
+            subcommands: [Status.self, On.self, ChangePassword.self, Words.self],
             defaultSubcommand: Status.self
         )
 
-        static func newPassphrase() throws -> String {
-            guard let first = Console.secret("New passphrase (at least \(BackupError.minimumPassphrase) characters): "), first.count >= BackupError.minimumPassphrase else {
+        static func newPassword() throws -> LockPassword {
+            guard let first = Console.secret("New password (at least \(BackupError.minimumPassphrase) characters): "), first.count >= BackupError.minimumPassphrase else {
                 throw BackupError.passphraseTooShort
             }
             guard Console.secret("Again: ") == first else {
-                throw ValidationError("The two passphrases are different.")
+                throw ValidationError("The two passwords are different.")
             }
-            return first
+            return .password(first)
         }
 
         static func show(_ words: [String]) {
@@ -322,7 +324,7 @@ struct BackupCommand: AsyncParsableCommand {
             @OptionGroup var options: VaultOptions
 
             func run() async throws {
-                let settings = try options.readableVault(inApp: BackupCommand.inApp).loadSettings()
+                let settings = try options.readableVault(inApp: Encryption.inApp).loadSettings()
                 guard settings.backupEncryption != nil else {
                     print("Encryption isn't set up. Run 'fitvault backup encryption on'.")
                     return
@@ -335,7 +337,7 @@ struct BackupCommand: AsyncParsableCommand {
         }
 
         struct On: AsyncParsableCommand {
-            static let configuration = CommandConfiguration(commandName: "on", abstract: "Choose a passphrase and get 12 recovery words.")
+            static let configuration = CommandConfiguration(commandName: "on", abstract: "Choose a password and get 12 recovery words.")
 
             @OptionGroup var options: VaultOptions
 
@@ -343,40 +345,40 @@ struct BackupCommand: AsyncParsableCommand {
             var newWords = false
 
             func run() async throws {
-                let vault = try options.readableVault(inApp: BackupCommand.inApp)
+                let vault = try options.readableVault(inApp: Encryption.inApp)
                 if try vault.loadSettings().backupEncryption != nil, !newWords {
-                    throw ValidationError("Encryption is already set up. Use change-passphrase, or --new-words to start over.")
+                    throw ValidationError("Encryption is already set up. Use change-password, or --new-words to start over.")
                 }
                 guard Console.isInteractive else {
                     throw ValidationError("Run this in a terminal, so you can save the recovery words.")
                 }
-                let passphrase = try Encryption.newPassphrase()
+                let password = try Encryption.newPassword()
                 let key = BackupKey.random()
                 let words = key.words
                 print("\nYour 12 recovery words. Write them down in order, or put them in a password manager:\n")
                 Encryption.show(words)
-                print("\nThey open your backups if you forget the passphrase. If you lose both, nobody can open these backups, not even FitVault.")
+                print("\nThey open your backups if you forget the password. If you lose both, nobody can open these backups, not even FitVault.")
                 print("They belong to FitVault and aren't a crypto wallet. Never type them into a website.\n")
                 for index in Array(words.indices.shuffled().prefix(2)).sorted() {
                     guard RecoveryWords.completed(Console.prompt("Word \(index + 1): ") ?? "") == words[index] else {
                         throw ValidationError("That isn't word \(index + 1). Encryption wasn't turned on.")
                     }
                 }
-                try BackupEncryption(vault: vault).turnOn(key, passphrase: passphrase)
+                try BackupEncryption(vault: vault).turnOn(key, password: password)
                 print("Encryption is set up. New places are encrypted unless you add --no-encryption.")
             }
         }
 
-        struct ChangePassphrase: AsyncParsableCommand {
-            static let configuration = CommandConfiguration(commandName: "change-passphrase", abstract: "Choose a new passphrase. The recovery words stay the same.")
+        struct ChangePassword: AsyncParsableCommand {
+            static let configuration = CommandConfiguration(commandName: "change-password", abstract: "Choose a new password. The recovery words stay the same.", aliases: ["change-passphrase"])
 
             @OptionGroup var options: VaultOptions
 
             func run() async throws {
-                let encryption = try BackupEncryption(vault: options.readableVault(inApp: BackupCommand.inApp))
+                let encryption = try BackupEncryption(vault: options.readableVault(inApp: Encryption.inApp))
                 _ = try encryption.currentKey()
-                try encryption.changePassphrase(Encryption.newPassphrase())
-                print("Passphrase changed. It opens older backups in a place too, once the next backup there is done. Someone who has an old backup file and knows the old passphrase can still open that file.")
+                try encryption.change(Encryption.newPassword())
+                print("Password changed. It opens older backups in a place too, once the next backup there is done. Someone who has an old backup file and knows the old password can still open that file.")
             }
         }
 
@@ -396,7 +398,7 @@ struct BackupCommand: AsyncParsableCommand {
                     print(try BackupKey(words: RecoveryWords.split(text)).vaultKeyHex)
                     return
                 }
-                let key = try BackupEncryption(vault: options.readableVault(inApp: BackupCommand.inApp)).currentKey()
+                let key = try BackupEncryption(vault: options.readableVault(inApp: Encryption.inApp)).currentKey()
                 guard Console.isInteractive else {
                     throw ValidationError("Run this in a terminal to see the words.")
                 }

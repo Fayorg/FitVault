@@ -161,7 +161,7 @@ final class AppModel {
         }
         await refreshKeySource()
         if vault.lock.isOn {
-            await LockSwitch(vault: vault).removeReadableSecrets()
+            await LockSwitch(vault: vault, guards: door.guards).removeReadableSecrets()
         }
         await refresh()
     }
@@ -177,7 +177,7 @@ final class AppModel {
             guard let self, restoringBackup || lockStep != nil else {
                 return nil
             }
-            return restoringBackup ? "FitVault is restoring a backup. Try again in a few minutes." : "FitVault is changing the lock of your vault. Try again in a few minutes."
+            return restoringBackup ? "FitVault is restoring a backup. Try again in a few minutes." : "FitVault is changing its lock. Try again in a few minutes."
         } save: { [weak self] permissions in
             self?.update { $0.aiPermissions = permissions }
         } finished: { [weak self] in

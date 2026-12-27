@@ -7,21 +7,20 @@ struct BackupSettings: View {
     enum Sheet: Identifiable {
         case add
         case edit(BackupPlace)
-        case setUpEncryption
-        case manageEncryption
+        case security
 
         var id: String {
             switch self {
             case .add: return "add"
             case .edit(let place): return place.id
-            case .setUpEncryption: return "set-up"
-            case .manageEncryption: return "manage"
+            case .security: return "security"
             }
         }
     }
 
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(SettingsView.paneKey) private var pane: SettingsPane = .backups
     @State private var sheet: Sheet?
     @State private var choosesCopy = false
     @State private var confirmsUndo = false
@@ -83,10 +82,8 @@ struct BackupSettings: View {
                 BackupPlaceSheet(original: place) { saved in
                     Task { await model.placeSaved(saved, previous: place) }
                 }
-            case .setUpEncryption:
-                EncryptionSetupSheet()
-            case .manageEncryption:
-                EncryptionSheet()
+            case .security:
+                SecuritySetupSheet()
             }
         }
         .alert("Encrypt the backups already in \(model.readableBackupsPlace?.name ?? "")?", isPresented: Binding(
@@ -124,7 +121,7 @@ struct BackupSettings: View {
                 saveCopy(encrypted: false)
             }
         } message: {
-            Text("An encrypted copy opens with your passphrase or recovery words. Anyone who has a readable copy can see your health data.")
+            Text("An encrypted copy opens with your \(model.settings.backupEncryption?.hasPassword == false ? "" : "password or ")recovery words. Anyone who has a readable copy can see your health data.")
         }
     }
 
@@ -201,15 +198,21 @@ struct BackupSettings: View {
         SettingsRow(title: isOn ? "Encryption is on" : "Encryption is off", detail: encryptionDetail) {
             IconTile(symbol: isOn ? "lock.fill" : "lock.open.fill", color: isOn ? .blue : .gray, size: 28)
         } control: {
-            Button(isOn ? "Manage…" : "Turn on…") {
-                sheet = isOn ? .manageEncryption : .setUpEncryption
+            if isOn {
+                Button("Security…") {
+                    pane = .security
+                }
+            } else {
+                Button("Set a password…") {
+                    sheet = .security
+                }
             }
         }
     }
 
     var encryptionDetail: String {
         guard model.settings.backupEncryption != nil else {
-            return "Recommended for every place outside this Mac. Opens with a passphrase or 12 recovery words."
+            return "Recommended for every place outside this Mac. Backups use the same password as FitVault."
         }
         let readable = places.filter { !$0.encrypted }.map(\.name)
         let scope: String

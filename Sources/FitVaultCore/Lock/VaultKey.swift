@@ -4,9 +4,16 @@ import Foundation
 
 public enum VaultLockError: Error, LocalizedError, Sendable, Hashable {
     case locked
-    case unavailable
     case cancelled
-    case wrongMac
+    case noTouchID
+    case touchIDChanged
+    case wrongPassword
+    case wrongPIN
+    case wrongWords
+    case badPIN
+    case pinUnavailable
+    case pinNeedsLock
+    case tooManyTries(seconds: Int)
     case damaged(String)
     case newerVersion
     case alreadyOn
@@ -17,18 +24,32 @@ public enum VaultLockError: Error, LocalizedError, Sendable, Hashable {
         switch self {
         case .locked:
             return "FitVault is locked. Unlock it from its menu bar icon first."
-        case .unavailable:
-            return "This Mac can't lock the vault. It needs a Secure Enclave and a login password."
         case .cancelled:
             return "Unlocking was cancelled."
-        case .wrongMac:
-            return "Touch ID can't open this vault on this Mac. Use your recovery words."
+        case .noTouchID:
+            return "Touch ID isn't available on this Mac right now."
+        case .touchIDChanged:
+            return "Touch ID was changed on this Mac. Unlock FitVault another way once, then Touch ID works again."
+        case .wrongPassword:
+            return "That's not the right password."
+        case .wrongPIN:
+            return "That's not the right PIN."
+        case .wrongWords:
+            return "These recovery words belong to another vault."
+        case .badPIN:
+            return "Use 4 to 6 digits."
+        case .pinUnavailable:
+            return "This Mac can't check your PIN. Use your recovery words, then choose a new one."
+        case .pinNeedsLock:
+            return "A PIN only works when FitVault is locked with it. Choose a password instead."
+        case .tooManyTries(let seconds):
+            return "Too many wrong tries. Try again in \(seconds < 60 ? "\(seconds) seconds" : "\((seconds + 59) / 60) min")."
         case .damaged(let detail):
-            return "The locked vault can't be read: \(detail)"
+            return "FitVault can't read the locked data: \(detail)"
         case .newerVersion:
-            return "This vault was locked by a newer FitVault. Update FitVault first."
+            return "Your data was locked by a newer FitVault. Update FitVault first."
         case .alreadyOn:
-            return "The vault is already locked with a key."
+            return "FitVault already has a lock."
         case .busy:
             return "FitVault is busy with a sync or backup. Try again when it's done."
         case .notTheSame(let detail):

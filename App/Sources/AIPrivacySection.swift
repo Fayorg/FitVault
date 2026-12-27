@@ -17,7 +17,7 @@ struct AIPrivacySection: View {
                 set: { value in model.update { $0.askBeforeAI = value } }
             )) {
                 Text("Ask me before AI apps read or change data")
-                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change.\(isLockOn ? " Always on with the vault lock." : "")")
+                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change.\(isLockOn ? " The lock in Security keeps this on." : "")")
             }
             .disabled(isLockOn)
             if model.settings.askBeforeAI {
@@ -66,7 +66,7 @@ struct AIPrivacySection: View {
             Text("Privacy")
         } footer: {
             if model.settings.askBeforeAI, !isLockOn {
-                SettingsNote("An AI app that can run commands on your Mac, like Claude Code, could still open FitVault's files without asking. The vault lock below stops that.", page: "ai-apps")
+                SettingsNote("An AI app that can run commands on your Mac, like Claude Code, could still open FitVault's files without asking. A password in Security stops that.", page: "security")
             }
         }
         .task(id: model.settings.askBeforeAI) {

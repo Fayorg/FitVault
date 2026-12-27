@@ -92,9 +92,19 @@ struct MenuBarLabel: View {
                 openWindow(id: "restore")
                 NSApp.activate(ignoringOtherApps: true)
             }
+            .onChange(of: model.isLocked) {
+                if model.started, model.needsOnboarding {
+                    openWindow(id: "onboarding")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
             .task {
                 if AppLocation.offerMoveAtLaunch() {
                     return
+                }
+                model.door.askForPassword = {
+                    openWindow(id: UnlockWindow.id)
+                    NSApp.activate(ignoringOtherApps: true)
                 }
                 await model.start()
                 if model.needsOnboarding {

@@ -51,10 +51,9 @@ struct BackupPlaceSheet: View {
             case .form:
                 form
             case .encryption:
-                EncryptionSetup(key: .random()) {
+                SecuritySetup(showsResult: false) {
                     step = .form
                 } done: {
-                    model.reloadSettings()
                     save()
                 }
             }
@@ -377,9 +376,9 @@ struct BackupPlaceSheet: View {
                 .disabled(model.vault.lock.isOn)
         } footer: {
             if model.vault.lock.isOn {
-                SettingsNote("Backups are always encrypted with the vault lock on.")
+                SettingsNote("Backups are always encrypted while FitVault has a lock.")
             } else if place.encrypted, model.settings.backupEncryption == nil {
-                SettingsNote("Next, you choose a passphrase and get 12 recovery words.")
+                SettingsNote("Next, you set a password or PIN and get 12 recovery words.")
             } else if !place.encrypted, place.kind.leavesThisMac {
                 SettingsNote("Not encrypted: anyone who can open this place can read your health data.", style: Color.statusWarning)
             } else if place.kind == .thisMac, !place.encrypted {

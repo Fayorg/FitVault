@@ -247,7 +247,7 @@ struct MenuView: View {
             VStack(spacing: 12) {
                 HStack(spacing: 10) {
                     IconTile(symbol: "lock.fill", color: .blue, size: 36)
-                    Text("Your vault is locked. FitVault can't sync or answer AI apps until you unlock it.")
+                    Text("FitVault can't sync or answer AI apps until you unlock it.")
                         .font(.system(size: 12))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -258,7 +258,7 @@ struct MenuView: View {
                         .foregroundStyle(Color.statusWarning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                UnlockButtons()
+                UnlockButton()
                     .controlSize(.large)
             }
         }

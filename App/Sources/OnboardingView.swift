@@ -12,6 +12,7 @@ struct OnboardingView: View {
     @State private var keyMessage: String?
     @State private var keyOK = false
     @State private var choice: HistoryChoice = .everything
+    @State private var setsPassword = false
     @State private var customStart = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
 
     var body: some View {
@@ -81,6 +82,33 @@ struct OnboardingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            GroupBox {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("3. Lock FitVault (optional)")
+                            .font(.headline)
+                        if model.vault.lock.isOn {
+                            Label("FitVault asks for your password or PIN when it starts", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        } else {
+                            Text("With a password or a 4 to 6-digit PIN, other programs can't read your data or backups. You can also set it later in Settings.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if model.settings.backupEncryption == nil {
+                        Button("Set a password…") {
+                            setsPassword = true
+                        }
+                        .disabled(!model.canChangeLock)
+                    }
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack {
                 Button("Restore from a backup…") {
                     openWindow(id: "restore")
@@ -100,6 +128,9 @@ struct OnboardingView: View {
         .onAppear {
             showCurrentChoice()
             NSApp.activate(ignoringOtherApps: true)
+        }
+        .sheet(isPresented: $setsPassword) {
+            SecuritySetupSheet()
         }
         .onChange(of: model.settings.historyStart) {
             showCurrentChoice()

@@ -87,8 +87,11 @@ struct RestoreCommand: AsyncParsableCommand {
     func open(_ origin: RestoreOrigin, manager: RestoreManager) async throws -> OpenedBackup {
         do {
             return try await manager.open(origin)
-        } catch BackupError.locked {
-            guard let text = Console.secret(useWords ? "Recovery words: " : "Passphrase: "), !text.isEmpty else {
+        } catch BackupError.locked(let header) {
+            guard useWords || header.hasPassword else {
+                throw ValidationError("This backup opens only with your 12 recovery words. Add --recovery-words.")
+            }
+            guard let text = Console.secret(useWords ? "Recovery words: " : "Password: "), !text.isEmpty else {
                 throw BackupError.wrongPassphrase
             }
             return try await manager.open(origin, unlock: useWords ? .words(RecoveryWords.split(text)) : .passphrase(text))
