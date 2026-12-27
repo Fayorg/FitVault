@@ -49,6 +49,32 @@ Chats that run in the cloud (claude.ai, chatgpt.com, the Gemini app, regular cha
 
 There are also two prompts: `weekly_checkin` reviews your last full week and proposes the next one, and `daily_log` turns a description of your day into meals and sets.
 
+## Ask before reading or changing
+
+Turn on **Ask me before AI apps read or change data** in Settings > AI apps. It's off by default.
+
+When an AI app then wants something, a question opens under the menu bar, for example "Allow Claude to see your sleep from last night?" or "Allow Claude to log a meal?". The app gets nothing until you answer.
+
+| Answer | Reading | Changing |
+| --- | --- | --- |
+| **Allow** | The same data for 10 minutes | This one change |
+| **Allow longer** > 1 hour | The same kind of data, any date | All changes |
+| **Allow longer** > Always | The same kind of data, any date | All changes |
+| **Don't allow** | Refuses the same request for 10 minutes | Refuses the same change for 10 minutes |
+
+Answers count for one app only. You can take back an "Always" and forget recent answers in the same settings.
+
+Good to know:
+
+- If you don't answer within 50 seconds, the app is told to wait for you. The question stays for 5 more minutes. Answer it, then tell the app to try again.
+- FitVault has to be running to ask. If it isn't, it opens by itself. If it can't open, nothing is shared.
+- Without asking, an app can still see today's date, the names of the tables, and for which dates you have data.
+- After updating from a version without this setting, restart your AI apps once. Settings shows which ones.
+- Long texts are shortened in the question. For a training plan or meal plan you see the days and titles.
+- The app's name comes from the app itself. FitVault also shows which Mac app it runs in.
+
+This stops the FitVault tools, not every way to your files. An AI app that can run commands on your Mac, like Claude Code or Codex, could still open FitVault's files or use the `fitvault` command without a question. If you allow such an app to run commands on its own, keep that in mind.
+
 ## Privacy
 
 What an app reads becomes part of your conversation and goes to its provider (Anthropic, OpenAI, Google…).
