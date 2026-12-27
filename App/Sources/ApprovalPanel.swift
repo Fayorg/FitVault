@@ -16,6 +16,7 @@ final class ApprovalPanel: NSPanel {
     private let desk: ApprovalDesk
     private var anchor = NSPoint.zero
     private var opening: Task<Void, Never>?
+    private var hasOpened = false
 
     init(desk: ApprovalDesk) {
         self.desk = desk
@@ -51,8 +52,8 @@ final class ApprovalPanel: NSPanel {
             return
         }
         opening = Task {
-            for _ in 0..<Self.iconAttempts where !Self.hasIcon {
-                try? await Task.sleep(for: .milliseconds(100))
+            if !hasOpened {
+                await Self.waitForIcon()
             }
             opening = nil
             if !desk.pending.isEmpty {
@@ -62,6 +63,7 @@ final class ApprovalPanel: NSPanel {
     }
 
     private func open() {
+        hasOpened = true
         anchor = Self.topRightCorner()
         contentView?.layoutSubtreeIfNeeded()
         fit(contentView?.fittingSize.height ?? frame.height)
@@ -81,24 +83,37 @@ final class ApprovalPanel: NSPanel {
         invalidateShadow()
     }
 
-    private static var icons: [NSWindow] {
-        NSApp.windows.filter { $0.className.contains("StatusBarWindow") && $0.frame.minY > 0 }
+    private static func waitForIcon() async {
+        var last: NSRect?
+        for _ in 0..<iconAttempts {
+            let frame = iconFrame(on: currentScreen)
+            if frame != nil, frame == last {
+                return
+            }
+            last = frame
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
-    private static var hasIcon: Bool {
-        !icons.isEmpty
+    private static var currentScreen: NSScreen {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    private static func iconFrame(on screen: NSScreen) -> NSRect? {
+        NSApp.windows
+            .first { $0.className.contains("StatusBarWindow") && $0.frame.minY > 0 && screen.frame.intersects($0.frame) }?
+            .frame
     }
 
     private static func topRightCorner() -> NSPoint {
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        let screen = currentScreen
         let visible = screen.visibleFrame
         let y = visible.maxY - gap
-        let icon = icons.first { screen.frame.intersects($0.frame) }
-        guard let icon else {
+        guard let icon = iconFrame(on: screen) else {
             return NSPoint(x: visible.maxX - margin, y: y)
         }
-        let x = icon.frame.midX + ApprovalView.width / 2
+        let x = icon.midX + ApprovalView.width / 2
         return NSPoint(x: min(max(x, visible.minX + margin + ApprovalView.width), visible.maxX - margin), y: y)
     }
 }
