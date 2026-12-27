@@ -284,10 +284,11 @@ struct ApprovalDeskTests {
     @Test("The same change allowed twice after the calls gave up runs twice")
     func lateChanges() async {
         let desk = ApprovalDesk(patience: .milliseconds(300), stay: Self.long)
-        let calls = [await ask(desk, meal("Oats"), shows: 1), await ask(desk, meal("Oats"), shows: 2)]
+        let calls = (1...2).map { _ in Task { await desk.ask(meal("Oats"), from: claude) } }
         for call in calls {
             #expect(await call.value == .waiting)
         }
+        #expect(desk.pending.count == 2)
         desk.answer(Set(desk.pending.map(\.id)), with: .allow)
         #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
         #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
