@@ -15,7 +15,7 @@ public struct SyncSources: Sendable {
 }
 
 public struct Vault: Sendable {
-    public static let version = "0.5.1"
+    public static let version = "0.6.0"
 
     public let paths: Paths
     public let lock: VaultLock
