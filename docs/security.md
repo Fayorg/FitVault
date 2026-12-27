@@ -9,7 +9,7 @@ It's off by default. Set it up on the welcome screen or in Settings > **Security
   <img src="images/security-setup-light.png" width="500" alt="Setting a password, with the choice between a password and a PIN">
 </picture>
 
-You get 12 recovery words too. They open everything if you forget your password. **Keep them somewhere other than your Mac.**
+You get 12 recovery words too. They open everything if you forget your password. **Keep them somewhere other than your Mac.** They stay hidden while you type them, and FitVault keeps the windows that show them out of screenshots.
 
 ## Password or PIN
 

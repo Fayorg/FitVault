@@ -28,6 +28,7 @@ struct RecoveryWordsView: View {
                 SettingsNote(message, style: Color.statusWarning)
             }
         }
+        .hiddenFromScreenshots()
     }
 
     func word(_ index: Int) -> some View {
@@ -169,6 +170,7 @@ struct RecoveryWordCheck: View {
 
 struct RecoveryWordsField: View {
     @Binding var text: String
+    @State private var revealed = false
 
     static func entered(_ text: String) -> [String] {
         RecoveryWords.split(text).map { RecoveryWords.completed($0) ?? $0 }
@@ -189,31 +191,49 @@ struct RecoveryWordsField: View {
         return RecoveryWords.suggestions(for: last)
     }
 
+    var unknown: Int? {
+        let finished = text.last?.isLetter == true ? entered.dropLast() : entered[...]
+        return finished.firstIndex { RecoveryWords.completed($0) == nil }.map { $0 + 1 }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Recovery words", text: $text, prompt: Text("12 words, in order"), axis: .vertical)
-                .labelsHidden()
-                .lineLimit(3...4)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
+            Group {
+                if revealed {
+                    TextField("Recovery words", text: $text, prompt: Text("12 words, in order"), axis: .vertical)
+                        .lineLimit(3...4)
+                        .autocorrectionDisabled()
+                } else {
+                    SecureField("Recovery words", text: $text, prompt: Text("12 words, in order"))
+                }
+            }
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
             HStack(spacing: 6) {
                 Text("\(entered.count) of \(RecoveryWords.count)")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                ForEach(suggestions, id: \.self) { word in
-                    Button(word) {
-                        complete(word)
+                if let unknown {
+                    Text("Word \(unknown) isn't a recovery word.")
+                        .foregroundStyle(Color.statusWarning)
+                } else if revealed, !suggestions.isEmpty {
+                    ForEach(suggestions, id: \.self) { word in
+                        Button(word) {
+                            complete(word)
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
-                }
-                if suggestions.isEmpty {
+                } else {
                     Text("The first four letters of a word are enough.")
                         .foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 8)
+                Toggle("Show", isOn: $revealed)
             }
             .font(.caption)
             .frame(minHeight: 20)
         }
+        .hiddenFromScreenshots()
     }
 
     func complete(_ word: String) {
@@ -221,5 +241,27 @@ struct RecoveryWordsField: View {
             return
         }
         text = String(text.dropLast(last.count)) + word + " "
+    }
+}
+
+struct ScreenshotShield: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            window?.sharingType = .readOnly
+            newWindow?.sharingType = .none
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        Probe()
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {}
+}
+
+extension View {
+    func hiddenFromScreenshots() -> some View {
+        background(ScreenshotShield())
     }
 }
