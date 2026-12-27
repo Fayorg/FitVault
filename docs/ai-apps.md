@@ -51,9 +51,14 @@ There are also two prompts: `weekly_checkin` reviews your last full week and pro
 
 ## Ask before reading or changing
 
-Turn on **Ask me before AI apps read or change data** in Settings > AI apps. It's off by default.
+When an AI app wants something, a question opens under the menu bar, for example "Allow Claude to see your sleep from last night?" or "Allow Claude to log a meal?". The app gets nothing until you answer.
 
-When an AI app then wants something, a question opens under the menu bar, for example "Allow Claude to see your sleep from last night?" or "Allow Claude to log a meal?". The app gets nothing until you answer.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/ask-dark.png">
+  <img src="images/ask-light.png" width="800" alt="Two questions: allow Claude to see your sleep from last night, and allow Claude to log a meal">
+</picture>
+
+This is on by default. To turn it off, use **Ask me before AI apps read or change data** in Settings > AI apps.
 
 | Answer | Reading | Changing |
 | --- | --- | --- |
@@ -64,12 +69,18 @@ When an AI app then wants something, a question opens under the menu bar, for ex
 
 Answers count for one app only. You can take back an "Always" and forget recent answers in the same settings.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/ask-settings-dark.png">
+  <img src="images/ask-settings-light.png" width="560" alt="The privacy settings for AI apps, with Claude always allowed to see sleep and weight">
+</picture>
+
 Good to know:
 
 - If you don't answer within 50 seconds, the app is told to wait for you. The question stays for 5 more minutes. Answer it, then tell the app to try again.
 - FitVault has to be running to ask. If it isn't, it opens by itself. If it can't open, nothing is shared.
 - Without asking, an app can still see today's date, the names of the tables, and for which dates you have data.
-- After updating from a version without this setting, restart your AI apps once. Settings shows which ones.
+- After updating from a version that didn't ask, restart your AI apps once. FitVault shows which ones.
+- If an AI app works for you while you're away, for example on a schedule, choose Always for it.
 - Long texts are shortened in the question. For a training plan or meal plan you see the days and titles.
 - The app's name comes from the app itself. FitVault also shows which Mac app it runs in.
 
