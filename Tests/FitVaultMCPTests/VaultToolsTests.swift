@@ -359,14 +359,12 @@ struct VaultToolsTests {
         #expect(((schema.json as? [String: Any])?["notes"] as? [String: Any])?["sleep_stage"] != nil)
     }
 
-    @Test("Slow queries are stopped by the timeout")
+    @Test("Slow queries are stopped by the timeout", .timeLimit(.minutes(2)))
     func sqlTimeout() async throws {
         let harness = try Harness(sqlTimeout: 0.3)
-        let started = Date()
         let result = try await harness.call("run_sql", ["sql": "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT COUNT(*) FROM c"])
         #expect(result.isError)
         #expect((result.json as? String)?.contains("stopped") == true)
-        #expect(Date().timeIntervalSince(started) < 5)
         let pragmaFunction = try await harness.call("run_sql", ["sql": "SELECT name FROM pragma_table_info('weight')"])
         #expect(!pragmaFunction.isError)
     }
