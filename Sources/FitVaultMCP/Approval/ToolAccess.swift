@@ -5,7 +5,23 @@ import GRDB
 import MCP
 
 extension VaultTools {
-    static let currentPlans = (before: 14, after: 21)
+    static let kinds: [String: DataKind] = [
+        "read_sleep": .sleep,
+        "read_heart_rate": .heartRate,
+        "read_stress": .stress,
+        "read_steps": .steps,
+        "read_weight": .weight,
+        "list_activities": .activities,
+        "read_activity": .activities,
+        "read_strength": .activities,
+        "read_food": .food,
+        "read_goals": .goals,
+        "read_training_plan": .trainingPlan,
+        "read_meal_plan": .mealPlan,
+        "read_notes": .notes,
+        "read_profile": .profile,
+    ]
+
     static let shownLines = 5
     static let shownCharacters = 160
 
@@ -14,76 +30,27 @@ extension VaultTools {
         switch name {
         case "vault_overview", "describe_schema", "weekly_checkin":
             return nil
-        case "daily_metrics":
-            return try .read(needs([.sleep, .health, .weight, .activities, .food], period(arguments, defaultDays: 14, maxDays: 366)))
-        case "weekly_summary":
-            let weeks = min(max(try arguments.int("weeks") ?? 12, 1), 260)
-            let end = try arguments.date("to", today: today) ?? today
-            let start = end.adding(days: -7 * (weeks - 1) - (end.weekday + 5) % 7)
-            return .read(needs([.sleep, .health, .weight, .activities, .strength, .food], (start.description, end.description)))
-        case "weight_trend":
-            return try .read(needs([.weight], period(arguments, defaultDays: 180, maxDays: 3660)))
-        case "list_activities":
-            return try .read(needs([.activities], period(arguments, defaultDays: 30, maxDays: 36600)))
-        case "activity_detail", "activity_fit":
+        case "read_sleep":
+            return .read([DataNeed(.sleep, try await sleepRange(arguments))])
+        case "read_activity":
             guard let id = try arguments.int("id") else {
                 throw ToolError("'id' is required.")
             }
             return try await activityAccess(id)
-        case "sleep":
-            return try .read(needs([.sleep], period(arguments, defaultDays: 30, maxDays: 366)))
-        case "sleep_stages":
-            return try await sleepStagesAccess(arguments)
-        case "recovery":
-            return try .read(needs([.sleep, .health], period(arguments, defaultDays: 14, maxDays: 366)))
-        case "training_plan":
-            let from = try arguments.date("from", today: today) ?? today.adding(days: -7)
-            let to = try arguments.date("to", today: today) ?? today.adding(days: 14)
-            guard from <= to else {
-                throw ToolError("'from' must be on or before 'to'.")
-            }
-            let isCurrent = from >= today.adding(days: -Self.currentPlans.before) && to <= today.adding(days: Self.currentPlans.after)
-            return .read([DataNeed(.plans, isCurrent ? .current : .days(from, to))])
-        case "nutrition_log":
-            return try .read(needs([.food], period(arguments, defaultDays: 7, maxDays: 366)))
-        case "strength_log":
-            return try .read(needs([.strength], period(arguments, defaultDays: 90, maxDays: 3660)))
-        case "coaching_context":
-            return .read([DataNeed(.plans, .current), DataNeed(.weight, .current), DataNeed(.profile, .current)])
+        case "read_days":
+            let range = try range(of: name, arguments)
+            return .read(try comparedKinds(arguments).map { DataNeed($0, range) })
         case "request_access":
             return try requestedAccess(arguments)
         case "run_sql":
             return try await queryAccess(arguments)
         case "log_meal", "log_strength", "set_goal", "plan_training", "update_training", "plan_meals", "save_grocery_list", "add_note", "delete_entry":
-            let (title, lines) = try await change(name, arguments)
-            return .change(DataChange(title: title, lines: Self.shortened(lines), fingerprint: Self.fingerprint(name, values)))
+            return .change(try await change(name, arguments, fingerprint: Self.fingerprint(name, values)))
         default:
-            throw ToolError("Unknown tool '\(name)'.")
-        }
-    }
-
-    public func access(toResource uri: String) -> AccessRequest? {
-        guard uri == "fitvault://profile" else {
-            return nil
-        }
-        return .read([DataNeed(.plans, .current), DataNeed(.weight, .current), DataNeed(.profile, .current)])
-    }
-
-    func extras(of name: String, arguments values: [String: Value]?) -> [(need: DataNeed, keys: [String])] {
-        switch name {
-        case "vault_overview":
-            return [(DataNeed(.plans, .current), ["active_goals"]), (DataNeed(.profile, .current), ["profile"])]
-        case "weight_trend":
-            return [(DataNeed(.plans, .current), ["goals"])]
-        case "nutrition_log":
-            return [(DataNeed(.plans, .current), ["targets"])]
-        case "log_meal":
-            let day = (try? Arguments(values).date("date", today: today)) ?? today
-            return [(DataNeed(.food, .days(day, day)), ["day_totals"])]
-        case "update_training":
-            return [(DataNeed(.plans, .current), ["focus", "status_notes", "title"])]
-        default:
-            return []
+            guard let kind = Self.kinds[name] else {
+                throw Self.unknown(name)
+            }
+            return .read([kind.isDated ? DataNeed(kind, try range(of: name, arguments)) : DataNeed(kind, .undated)])
         }
     }
 
@@ -102,27 +69,31 @@ extension VaultTools {
         return clean.prefix(shownLines - 1) + ["and \(clean.count - shownLines + 1) more"]
     }
 
-    private func needs(_ kinds: [DataKind], _ range: (from: String, to: String)) -> [DataNeed] {
-        let from = CalendarDate(range.from) ?? today
-        let to = CalendarDate(range.to) ?? today
-        return kinds.map { DataNeed($0, .days(from, to)) }
+    private func requestedAccess(_ arguments: Arguments) throws -> AccessRequest {
+        guard case .array(let items) = arguments.values["data"], !items.isEmpty, items.allSatisfy({ $0.objectValue != nil }) else {
+            throw ToolError(#"'data' is a list like [{"kind": "sleep", "from": "2026-01-25"}, {"kind": "goals"}]."#)
+        }
+        var needs: [DataNeed] = []
+        for item in try arguments.list("data") {
+            guard let kind = item.string("kind").flatMap(DataKind.init), kind != .everything else {
+                throw ToolError("'kind' can be \(ToolCatalog.requestable.joined(separator: ", ")).")
+            }
+            let need = DataNeed(kind, kind.isDated ? try requestedDays(kind, item) : .undated)
+            if !needs.contains(where: { $0.covers(need) }) {
+                needs.removeAll { need.covers($0) }
+                needs.append(need)
+            }
+        }
+        return .read(DataKind.allCases.flatMap { kind in needs.filter { $0.kind == kind } })
     }
 
-    private func requestedAccess(_ arguments: Arguments) throws -> AccessRequest {
-        let names = try arguments.strings("data")
-        let kinds = try names.map { name -> DataKind in
-            guard let kind = DataKind(rawValue: name), kind != .everything else {
-                throw ToolError("'data' can list \(ToolCatalog.requestable.joined(separator: ", ")).")
-            }
-            return kind
+    private func requestedDays(_ kind: DataKind, _ arguments: Arguments) throws -> DataPeriod {
+        let range = switch kind {
+        case .trainingPlan: try range(of: "read_training_plan", arguments)
+        case .mealPlan: try range(of: "read_meal_plan", arguments)
+        default: try period(arguments, defaultDays: 7, maxDays: 3660)
         }
-        guard !kinds.isEmpty else {
-            throw ToolError("'data' needs at least one kind of data.")
-        }
-        let range = try period(arguments, defaultDays: 14, maxDays: 3660)
-        return .read(DataKind.allCases.filter(kinds.contains).map { kind in
-            [.plans, .profile].contains(kind) ? DataNeed(kind, .current) : needs([kind], range)[0]
-        })
+        return .days(range.first, range.last)
     }
 
     func access(to command: AppCommand) async throws -> AccessRequest? {
@@ -131,10 +102,11 @@ extension VaultTools {
             return nil
         case .export(let export):
             let kind: DataKind = export.format == .fit ? .activities : .everything
+            let subject = export.format == .fit ? "your activities" : nil
             guard export.format.supportsDateRange, export.format != .summary, let from = export.from else {
-                return .read([DataNeed(kind, .any)], savedAs: export.format.shortTitle)
+                return .read([DataNeed(kind, .any)], subject: subject, savedAs: export.format.shortTitle)
             }
-            return .read([DataNeed(kind, .days(from, export.to ?? today))], savedAs: export.format.shortTitle)
+            return .read([DataNeed(kind, .days(from, export.to ?? today))], subject: subject, savedAs: export.format.shortTitle)
         case .fit(let fit):
             if fit.includesLocation, !settings().shareLocationWithAI {
                 throw CommandError(CommandReply.location)
@@ -156,17 +128,6 @@ extension VaultTools {
         return .read([DataNeed(.activities, .days(date, date))], subject: "“\(name)” from \(AccessText(today: today).day(date))")
     }
 
-    private func sleepStagesAccess(_ arguments: Arguments) async throws -> AccessRequest? {
-        if let night = try arguments.date("date", today: today) {
-            return .read([DataNeed(.sleep, .days(night, night))])
-        }
-        if arguments.string("from") != nil || arguments.string("to") != nil {
-            return try .read(needs([.sleep], period(arguments, defaultDays: 7, maxDays: Self.maxTimelineNights)))
-        }
-        let latest = try await reader.read { try String.fetchOne($0, sql: "SELECT MAX(date) FROM sleep") }
-        return latest.flatMap(CalendarDate.init).map { .read([DataNeed(.sleep, .days($0, $0))]) }
-    }
-
     private func queryAccess(_ arguments: Arguments) async throws -> AccessRequest? {
         let sql = try checkedSQL(arguments)
         let kinds = try await reader.read { db in
@@ -175,11 +136,15 @@ extension VaultTools {
         guard !kinds.isEmpty else {
             return nil
         }
-        return .read(kinds.map { DataNeed($0, .any) }, query: sql)
+        return .read(kinds.map { DataNeed($0, $0.isDated ? .any : .undated) }, query: sql)
     }
 
-    private func change(_ name: String, _ arguments: Arguments) async throws -> (String, [String]) {
+    private func change(_ name: String, _ arguments: Arguments, fingerprint: String) async throws -> DataChange {
         let text = AccessText(today: today)
+        let replaces = arguments.bool("replace_existing") ?? false
+        func change(_ kind: DataKind, _ title: String, _ lines: [String], deletes: Bool = false) -> DataChange {
+            DataChange(kind: kind, deletes: deletes, title: title, lines: Self.shortened(lines), fingerprint: fingerprint)
+        }
         switch name {
         case "log_meal":
             let date = try arguments.date("date", today: today) ?? today
@@ -191,13 +156,13 @@ extension VaultTools {
                 try arguments.double("fiber_g").map { "\(Self.number($0)) g fiber" },
             ].compactMap { $0 }.joined(separator: ", ")
             let when = [arguments.string("meal")?.replacingOccurrences(of: "_", with: " "), text.day(date), arguments.string("time")].compactMap { $0 }.joined(separator: ", ")
-            return ("log a meal", [try arguments.requiredString("description"), amounts, when])
+            return change(.food, "log a meal", [try arguments.requiredString("description"), amounts, when])
         case "log_strength":
             let date = try arguments.date("date", today: today) ?? today
             let sets = try arguments.list("sets").map { set in
                 "\(try set.int("reps") ?? 0) × \(Self.number(try set.double("weight_kg") ?? 0)) kg"
             }
-            return ("log strength sets", [
+            return change(.activities, "log strength sets", [
                 "\(try arguments.requiredString("exercise")), \(text.day(date))",
                 sets.joined(separator: ", "),
                 arguments.string("notes") ?? "",
@@ -210,27 +175,27 @@ extension VaultTools {
                 let old = try await reader.read { try String.fetchAll($0, sql: "SELECT target FROM goal WHERE kind = ? AND active = 1", arguments: [kind]) }
                 lines += old.map { "Replaces \($0)" }
             }
-            return ("set a goal", lines)
+            return change(.goals, "set a goal", lines)
         case "plan_training":
             let sessions = try arguments.list("sessions")
             var lines = try sessions.map { "\(try dayText($0, text)): \(try $0.requiredString("title"))" }
-            if arguments.bool("replace_existing") ?? false {
+            if replaces {
                 lines.insert("Deletes what is still planned on these days", at: 0)
             }
-            return (sessions.count == 1 ? "plan a training session" : "plan \(sessions.count) training sessions", lines)
+            return change(.trainingPlan, sessions.count == 1 ? "plan a training session" : "plan \(sessions.count) training sessions", lines, deletes: replaces)
         case "plan_meals":
             let meals = try arguments.list("meals")
-            var lines = try meals.map { "\(try dayText($0, text)): \(try $0.requiredString("title"))" }
-            if arguments.bool("replace_existing") ?? false {
+            var lines = try meals.map { "\(try dayText($0, text)), \(try $0.requiredString("meal").replacingOccurrences(of: "_", with: " ")): \(try $0.requiredString("title"))" }
+            if replaces {
                 lines.insert("Deletes the meals already planned on these days", at: 0)
             }
-            return (meals.count == 1 ? "plan a meal" : "plan \(meals.count) meals", lines)
+            return change(.mealPlan, meals.count == 1 ? "plan a meal" : "plan \(meals.count) meals", lines, deletes: replaces)
         case "update_training":
             guard let id = try arguments.int("id") else {
                 throw ToolError("'id' is required.")
             }
             let session = try await row("training_plan", id: id, text)
-            return ("change a training session", [
+            return change(.trainingPlan, "change a training session", [
                 session,
                 arguments.string("status").map { "Status: \($0)" } ?? "",
                 arguments.string("status_notes") ?? "",
@@ -241,32 +206,34 @@ extension VaultTools {
         case "save_grocery_list":
             let day = try arguments.date("week_start", today: today) ?? today
             let items = try arguments.requiredString("items_md").split(whereSeparator: \.isNewline).map(String.init)
-            return ("save a grocery list", ["Week of \(text.calendarDay(day.adding(days: -((day.weekday + 5) % 7))))"] + items)
+            return change(.mealPlan, "save a grocery list", ["Week of \(text.calendarDay(day.monday))"] + items)
         case "add_note":
             let date = try arguments.date("date", today: today) ?? today
-            return ("add a note", [try arguments.requiredString("text"), text.day(date)])
+            return change(.notes, "add a note", [try arguments.requiredString("text"), text.day(date)])
         case "delete_entry":
             let table = try arguments.requiredString("table")
             guard let entry = Self.entries[table] else {
-                throw ToolError("Only coaching tables can be edited: \(ToolCatalog.coachTables.joined(separator: ", ")).")
+                throw Self.notDeletable
             }
             guard let id = try arguments.int("id") else {
                 throw ToolError("'id' is required.")
             }
-            return ("delete \(entry.name)", [try await row(table, id: id, text)])
+            return change(entry.kind, "delete \(entry.name)", [try await row(table, id: id, text)], deletes: true)
         default:
-            throw ToolError("Unknown tool '\(name)'.")
+            throw Self.unknown(name)
         }
     }
 
-    static let entries: [String: (name: String, date: String, label: String)] = [
-        "goal": ("a goal", "start_date", "REPLACE(kind, '_', ' ') || ': ' || target"),
-        "training_plan": ("a training session", "date", "title"),
-        "meal_plan": ("a planned meal", "date", "title"),
-        "grocery_list": ("a grocery list", "week_start", "items_md"),
-        "note": ("a note", "date", "text"),
-        "meal_log": ("a logged meal", "date", "description"),
-        "strength_log": ("a strength set", "date", "exercise || ', ' || reps || ' × ' || weight_kg || ' kg'"),
+    static let notDeletable = ToolError("Only your own entries can be deleted: \(ToolCatalog.coachTables.joined(separator: ", ")).")
+
+    static let entries: [String: (kind: DataKind, name: String, date: String, label: String)] = [
+        "goal": (.goals, "a goal", "start_date", "REPLACE(kind, '_', ' ') || ': ' || target"),
+        "training_plan": (.trainingPlan, "a training session", "date", "title"),
+        "meal_plan": (.mealPlan, "a planned meal", "date", "title"),
+        "grocery_list": (.mealPlan, "a grocery list", "week_start", "items_md"),
+        "note": (.notes, "a note", "date", "text"),
+        "meal_log": (.food, "a logged meal", "date", "description"),
+        "strength_log": (.activities, "a strength set", "date", "exercise || ', ' || reps || ' × ' || weight_kg || ' kg'"),
     ]
 
     private func row(_ table: String, id: Int, _ text: AccessText) async throws -> String {
@@ -294,6 +261,12 @@ extension VaultTools {
 
     static func number(_ value: Double) -> String {
         value.rounded() == value ? String(Int(value)) : String((value * 10).rounded() / 10)
+    }
+}
+
+extension DataNeed {
+    init(_ kind: DataKind, _ range: DayRange) {
+        self.init(kind, .days(range.first, range.last))
     }
 }
 

@@ -22,9 +22,21 @@ struct ApprovalBook {
     }
 
     struct ChangeGrant {
+        enum Scope: Equatable {
+            case once(String)
+            case all(DataKind)
+        }
+
         let client: String
-        let fingerprint: String?
+        let scope: Scope
         let until: Date
+
+        func covers(_ change: DataChange) -> Bool {
+            switch scope {
+            case .once(let fingerprint): return fingerprint == change.fingerprint
+            case .all(let kind): return kind == change.kind && !change.deletes
+            }
+        }
     }
 
     struct Refusal {
@@ -64,10 +76,10 @@ struct ApprovalBook {
                 return .allowed
             }
         case .change(let change):
-            if permissions.contains(where: { $0.client == client && $0.changes }) {
+            if !change.deletes, permissions.contains(where: { $0.client == client && $0.changes.contains(change.kind.rawValue) }) {
                 return .allowed
             }
-            if changes.contains(where: { $0.client == client && $0.until > now && ($0.fingerprint == nil || $0.fingerprint == change.fingerprint) }) {
+            if changes.contains(where: { $0.client == client && $0.until > now && $0.covers(change) }) {
                 return .allowed
             }
         }
@@ -75,7 +87,7 @@ struct ApprovalBook {
     }
 
     func covers(_ need: DataNeed, client: String, now: Date) -> Bool {
-        if permissions.contains(where: { $0.client == client && $0.kinds.compactMap(DataKind.init).contains { $0.covers(need.kind) } }) {
+        if permissions.contains(where: { $0.client == client && $0.reads.compactMap(DataKind.init).contains { $0.covers(need.kind) } }) {
             return true
         }
         return reads.contains { $0.client == client && $0.until > now && $0.need.covers(need) }
@@ -83,7 +95,7 @@ struct ApprovalBook {
 
     mutating func use(_ request: AccessRequest, client: String) {
         guard case .change(let change) = request,
-              let index = changes.firstIndex(where: { $0.client == client && $0.fingerprint == change.fingerprint })
+              let index = changes.firstIndex(where: { $0.client == client && $0.scope == .once(change.fingerprint) })
         else {
             return
         }
@@ -97,15 +109,15 @@ struct ApprovalBook {
             return
         }
         refusals.removeAll { $0.client == client && request.asksForAll(of: $0.request) }
-        switch (choice, request) {
+        switch (request.deletes ? .allow : choice, request) {
         case (.allow, .read(let needs, _, _, _)):
             reads += needs.map { ReadGrant(client: client, need: $0, until: now + Self.shortStay) }
         case (.allow, .change(let change)):
-            changes.append(ChangeGrant(client: client, fingerprint: change.fingerprint, until: now + Self.shortStay))
+            changes.append(ChangeGrant(client: client, scope: .once(change.fingerprint), until: now + Self.shortStay))
         case (.allowForAnHour, .read(let needs, _, _, _)):
             reads += needs.map { ReadGrant(client: client, need: DataNeed($0.kind, .any), until: now + Self.longStay) }
-        case (.allowForAnHour, .change):
-            changes.append(ChangeGrant(client: client, fingerprint: nil, until: now + Self.longStay))
+        case (.allowForAnHour, .change(let change)):
+            changes.append(ChangeGrant(client: client, scope: .all(change.kind), until: now + Self.longStay))
         case (.allowAlways, _):
             remember(request, client: client, name: name)
         case (.refuse, _):
@@ -118,13 +130,17 @@ struct ApprovalBook {
         permission.name = name
         switch request {
         case .read(let needs, _, _, _):
-            let kinds = Set(permission.kinds).union(needs.map(\.kind.rawValue))
-            permission.kinds = DataKind.allCases.map(\.rawValue).filter(kinds.contains)
-        case .change:
-            permission.changes = true
+            permission.reads = Self.adding(needs.map(\.kind), to: permission.reads)
+        case .change(let change):
+            permission.changes = Self.adding([change.kind], to: permission.changes)
         }
         permissions.removeAll { $0.client == client }
         permissions.append(permission)
+    }
+
+    private static func adding(_ kinds: [DataKind], to saved: [String]) -> [String] {
+        let all = Set(saved).union(kinds.map(\.rawValue))
+        return DataKind.allCases.map(\.rawValue).filter(all.contains)
     }
 }
 

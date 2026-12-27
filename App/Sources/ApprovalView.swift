@@ -57,6 +57,12 @@ struct ApprovalView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
+                    if let includes = question.includes(text) {
+                        Text(includes)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -174,26 +180,28 @@ struct ApprovalView: View {
 
     func buttons(_ question: ApprovalQuestion) -> some View {
         HStack(spacing: 8) {
-            Menu {
-                Button(question.isChange ? "Allow all changes for 1 hour" : "Allow this data for 1 hour, any date") {
-                    answer(question, .allowForAnHour)
+            if let longer = question.longer {
+                Menu {
+                    Button(longer.hour) {
+                        answer(question, .allowForAnHour)
+                    }
+                    Button(longer.always) {
+                        answer(question, .allowAlways)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Allow longer")
+                        Image(systemName: "chevron.down")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
                 }
-                Button(question.isChange ? "Always allow \(question.caller.name) to change data" : "Always allow \(question.caller.name) to see this data") {
-                    answer(question, .allowAlways)
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("Allow longer")
-                    Image(systemName: "chevron.down")
-                        .imageScale(.small)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .fixedSize()
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .fixedSize()
             Spacer(minLength: 0)
             Button("Don't allow") {
                 answer(question, .refuse)

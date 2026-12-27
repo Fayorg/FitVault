@@ -40,13 +40,13 @@ public enum HistoryChoice: String, Codable, Sendable, CaseIterable {
 public struct AIPermission: Codable, Sendable, Hashable, Identifiable {
     public var client: String
     public var name: String
-    public var kinds: [String]
-    public var changes: Bool
+    public var reads: [String]
+    public var changes: [String]
 
-    public init(client: String, name: String, kinds: [String] = [], changes: Bool = false) {
+    public init(client: String, name: String, reads: [String] = [], changes: [String] = []) {
         self.client = client
         self.name = name
-        self.kinds = kinds
+        self.reads = reads
         self.changes = changes
     }
 

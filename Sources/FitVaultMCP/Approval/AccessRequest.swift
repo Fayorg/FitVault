@@ -2,52 +2,18 @@ import FitVaultCore
 import Foundation
 import GarminPersonalAPI
 
-public enum DataKind: String, Codable, Sendable, Hashable, CaseIterable {
-    case sleep
-    case health
-    case weight
-    case activities
-    case strength
-    case food
-    case plans
-    case profile
-    case everything
-
-    public var title: String {
-        switch self {
-        case .sleep: return "Sleep"
-        case .health: return "Steps, heart rate and stress"
-        case .weight: return "Weight"
-        case .activities: return "Activities"
-        case .strength: return "Strength training"
-        case .food: return "Food"
-        case .plans: return "Goals, plans and notes"
-        case .profile: return "Profile"
-        case .everything: return "Everything in your vault"
-        }
-    }
-
-    var noun: String {
-        self == .everything ? "everything in your vault" : "your \(title.prefix(1).lowercased())\(title.dropFirst())"
-    }
-
-    func covers(_ other: DataKind) -> Bool {
-        self == other || self == .everything
-    }
-}
-
 public enum DataPeriod: Sendable, Hashable {
     case days(CalendarDate, CalendarDate)
-    case current
+    case undated
     case any
 
     func covers(_ other: DataPeriod) -> Bool {
         switch (self, other) {
-        case (.any, _), (_, .current):
+        case (.any, _), (.undated, .undated):
             return true
         case (.days(let from, let to), .days(let otherFrom, let otherTo)):
             return from <= otherFrom && otherTo <= to
-        case (.current, _), (.days, .any):
+        case (.undated, _), (.days, _):
             return false
         }
     }
@@ -68,6 +34,8 @@ public struct DataNeed: Sendable, Hashable {
 }
 
 public struct DataChange: Sendable, Hashable {
+    public let kind: DataKind
+    public let deletes: Bool
     public let title: String
     public let lines: [String]
     let fingerprint: String
@@ -89,6 +57,13 @@ public enum AccessRequest: Sendable, Hashable {
             return query
         }
         return nil
+    }
+
+    var deletes: Bool {
+        if case .change(let change) = self {
+            return change.deletes
+        }
+        return false
     }
 }
 
@@ -132,8 +107,8 @@ public struct AccessText: Sendable {
         switch need.period {
         case .any:
             return "any date"
-        case .current:
-            return need.kind == .weight ? "latest" : nil
+        case .undated:
+            return nil
         case .days(let from, let to):
             let nights = need.kind == .sleep
             guard from != to else {
@@ -146,27 +121,31 @@ public struct AccessText: Sendable {
         }
     }
 
+    func when(_ need: DataNeed) -> String {
+        period(need).map { " \(need.kind.isPlan ? "for" : "from") \($0)" } ?? ""
+    }
+
     public func headline(_ request: AccessRequest) -> String {
         switch request {
         case .change(let change):
             return change.title
-        case .read(let needs, let subject, _, let format):
+        case .read(let needs, let subject, let query, let format):
+            let verb = query == nil ? "see" : "run its own query on"
             guard needs.count == 1, let need = needs.first else {
-                return "see some of your data"
+                return "\(verb) \(needs.count) kinds of your data"
             }
             if let format {
-                let when = need.period == .any ? "" : period(need).map { " from \($0)" } ?? ""
-                return "save \(need.kind.noun)\(when) as \(format)"
+                return "save \(subject ?? need.kind.noun)\(need.period == .any ? "" : when(need)) as \(format)"
             }
-            if let subject {
-                return "see \(subject)"
-            }
-            if need.period == .current, need.kind == .weight {
-                return "see your latest weight"
-            }
-            let when = period(need).map { " from \($0)" } ?? ""
-            return "see \(need.kind.noun)\(when)"
+            return "\(verb) \(subject ?? need.kind.noun + when(need))"
         }
+    }
+
+    public func includes(_ request: AccessRequest) -> String? {
+        guard case .read(let needs, let subject, _, nil) = request, needs.count == 1, let kind = needs.first?.kind else {
+            return nil
+        }
+        return subject == nil ? kind.includes : "Everything your watch recorded for it, such as laps, heart rate and sets."
     }
 
     public func lines(_ request: AccessRequest) -> [Line] {

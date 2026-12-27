@@ -35,6 +35,13 @@ public final class ApprovalDesk {
         var waiters: [UUID: CheckedContinuation<Answer, Never>] = [:]
         var outlivesCalls = false
         var removal: Task<Void, Never>?
+
+        func answersOnlyThisCall(_ choice: ApprovalChoice) -> Bool {
+            guard choice != .refuse, approval.request.isChange, !waiters.isEmpty else {
+                return false
+            }
+            return choice == .allow || approval.request.deletes
+        }
     }
 
     public private(set) var pending: [PendingApproval] = []
@@ -109,7 +116,7 @@ public final class ApprovalDesk {
             return
         }
         let before = book.permissions
-        for entry in answered where !(choice == .allow && entry.approval.request.isChange && !entry.waiters.isEmpty) {
+        for entry in answered where !entry.answersOnlyThisCall(choice) {
             book.record(choice, for: entry.approval.request, client: entry.approval.caller.id, name: entry.approval.caller.name, now: now())
         }
         finish(ids, with: choice == .refuse ? .refused : .allowed)

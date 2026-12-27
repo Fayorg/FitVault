@@ -14,7 +14,7 @@ enum ApprovalReply {
     static let instructions = """
 
     The user has FitVault ask them before data is shared or changed. A question can appear on their screen for each call, and the call waits for the answer.
-    Ask only for the days you need. Before reading several kinds of data, call request_access once.
+    Ask only for the kinds of data and the days you need. Before calling several reading tools, call request_access once with everything you'll read. Deleting always asks.
     If a tool says the user hasn't answered yet, tell them, then call it again with the same arguments. If they say no, accept it.
     """
 }
@@ -56,15 +56,11 @@ public struct GuardedVault: Sendable {
         }
         tools.applySettings()
         guard vault.asksBeforeAI else {
-            return await run(request, tools, withholding: [])
+            return await run(request, tools)
         }
         let access: AccessRequest?
         do {
-            if let tool = request.tool {
-                access = try await tools.access(to: tool, arguments: request.arguments)
-            } else {
-                access = tools.access(toResource: request.resource ?? "")
-            }
+            access = if let tool = request.tool { try await tools.access(to: tool, arguments: request.arguments) } else { nil }
         } catch {
             return await ToolAnswer.catching { throw error }
         }
@@ -75,7 +71,7 @@ public struct GuardedVault: Sendable {
             case .waiting: return .failure(ApprovalReply.waiting)
             }
         }
-        return await run(request, tools, withholding: await withheld(request, tools, caller).sorted())
+        return await run(request, tools)
     }
 
     public func run(_ command: AppCommand, from caller: Caller, print: @escaping VaultCommands.Printer) async -> Int32 {
@@ -97,24 +93,13 @@ public struct GuardedVault: Sendable {
         }
     }
 
-    private func run(_ request: AppRequest, _ tools: VaultTools, withholding keys: [String]) async -> ToolAnswer {
+    private func run(_ request: AppRequest, _ tools: VaultTools) async -> ToolAnswer {
         if let tool = request.tool {
-            return await tools.answer(tool, arguments: request.arguments, withholding: keys)
+            return await tools.answer(tool, arguments: request.arguments)
         }
         return await ToolAnswer.catching {
             try await tools.resource(request.resource ?? "")
         }
-    }
-
-    private func withheld(_ request: AppRequest, _ tools: VaultTools, _ caller: Caller) async -> [String] {
-        guard let tool = request.tool else {
-            return []
-        }
-        var keys: [String] = []
-        for extra in tools.extras(of: tool, arguments: request.arguments) where await !desk.covers(.read([extra.need]), for: caller) {
-            keys += extra.keys
-        }
-        return keys
     }
 }
 

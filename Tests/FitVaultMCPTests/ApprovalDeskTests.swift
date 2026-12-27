@@ -13,7 +13,11 @@ private func nights(_ count: Int, _ kind: DataKind = .sleep) -> AccessRequest {
 }
 
 private func meal(_ name: String) -> AccessRequest {
-    .change(DataChange(title: "log a meal", lines: [name], fingerprint: name))
+    change(.food, "log a meal", name)
+}
+
+private func change(_ kind: DataKind, _ title: String, _ name: String, deletes: Bool = false) -> AccessRequest {
+    .change(DataChange(kind: kind, deletes: deletes, title: title, lines: [name], fingerprint: name))
 }
 
 @Suite("Answers that are remembered")
@@ -52,7 +56,7 @@ struct ApprovalBookTests {
         var book = ApprovalBook()
         book.record(.allowAlways, for: nights(1), client: "claude", name: "Claude", now: now)
         book.record(.allowAlways, for: nights(1, .food), client: "claude", name: "Claude", now: now)
-        #expect(book.permissions == [AIPermission(client: "claude", name: "Claude", kinds: ["sleep", "food"])])
+        #expect(book.permissions == [AIPermission(client: "claude", name: "Claude", reads: ["sleep", "food"])])
         #expect(standing(book, nights(300), after: 1_000_000) == .allowed)
         #expect(standing(book, meal("Oats")) == .unknown)
         book.record(.allowAlways, for: meal("Oats"), client: "claude", name: "Claude", now: now)
@@ -60,6 +64,31 @@ struct ApprovalBookTests {
         #expect(standing(book, meal("Rice"), client: "codex") == .unknown)
         book.permissions = []
         #expect(standing(book, nights(1)) == .unknown)
+    }
+
+    @Test("Allowing changes covers one kind of data, and never deleting", arguments: [ApprovalChoice.allowForAnHour, .allowAlways])
+    func changes(choice: ApprovalChoice) {
+        var book = ApprovalBook()
+        book.record(choice, for: meal("Oats"), client: "claude", name: "Claude", now: now)
+        #expect(standing(book, meal("Rice"), after: 60) == .allowed)
+        #expect(standing(book, change(.notes, "add a note", "Tired"), after: 60) == .unknown)
+        #expect(standing(book, change(.food, "delete a meal", "Oats 2", deletes: true), after: 60) == .unknown)
+        #expect(standing(book, nights(1, .food), after: 60) == .unknown)
+        let saved = book.permissions
+        book.record(choice, for: change(.notes, "delete a note", "Tired", deletes: true), client: "claude", name: "Claude", now: now)
+        #expect(book.permissions == saved)
+        #expect(standing(book, change(.notes, "delete a note", "Sore", deletes: true)) == .unknown)
+        #expect(standing(book, change(.notes, "add a note", "Fine")) == .unknown)
+    }
+
+    @Test("Goals and profile have no dates, and an old period never opens them")
+    func undated() {
+        var book = ApprovalBook()
+        let goals = AccessRequest.read([DataNeed(.goals, .undated)])
+        book.record(.allow, for: nights(3000, .goals), client: "claude", name: "Claude", now: now)
+        #expect(standing(book, goals) == .unknown)
+        book.record(.allow, for: goals, client: "claude", name: "Claude", now: now)
+        #expect(standing(book, goals) == .allowed)
     }
 
     @Test("A refusal covers the same and larger requests, smaller ones ask again")
@@ -224,7 +253,7 @@ struct ApprovalDeskTests {
         let second = await ask(desk, nights(7, .food), shows: 1)
         desk.answer([desk.pending[0].id], with: .allow)
         _ = await second.value
-        #expect(saved == [[AIPermission(client: "claude", name: "Claude", kinds: ["sleep"])]])
+        #expect(saved == [[AIPermission(client: "claude", name: "Claude", reads: ["sleep"])]])
     }
 
     @Test("Answering a question that is gone changes nothing")
@@ -254,7 +283,7 @@ struct ApprovalQuestionTests {
             (claude, nights(7)), (codex, nights(1)), (claude, meal("Oats")), (claude, nights(14, .weight)), (claude, meal("Rice")),
         ]))
         #expect(questions.map { "\($0.caller.name) \($0.isChange) \($0.approvals.count)" } == ["Claude false 2", "Codex false 1", "Claude true 2"])
-        #expect(questions[0].headline(text) == "see some of your data")
+        #expect(questions[0].headline(text) == "see 2 kinds of your data")
         #expect(questions[1].headline(text) == "see your sleep from last night")
         #expect(questions[1].items(text).isEmpty)
         #expect(questions[2].headline(text) == "make 2 changes")
@@ -267,8 +296,34 @@ struct ApprovalQuestionTests {
         let question = ApprovalQuestion.questions(pending([
             (claude, nights(14, .weight)), (claude, nights(3)), (claude, nights(7)), (claude, nights(1)),
         ]))[0]
-        #expect(question.items(text)[0].lines.map { "\($0.text) \($0.detail ?? "")" } == ["Sleep the last 7 nights", "Weight the last 14 days"])
+        #expect(question.items(text)[0].lines.map { "\($0.text) \($0.detail ?? "")" } == ["Sleep the last 7 nights", "Weight and body composition the last 14 days"])
         let same = ApprovalQuestion.questions(pending([(claude, nights(3)), (claude, nights(7))]))[0]
         #expect(same.headline(text) == "see your sleep from the last 7 nights")
+    }
+
+    @Test("Allow longer says what it opens")
+    func longer() throws {
+        func longer(_ requests: [AccessRequest]) -> [String]? {
+            ApprovalQuestion.questions(pending(requests.map { (claude, $0) }))[0].longer.map { [$0.hour, $0.always] }
+        }
+        #expect(longer([nights(7)]) == ["Allow this data for 1 hour, any date", "Always allow Claude to see this data"])
+        #expect(longer([.read([DataNeed(.goals, .undated)])]) == ["Allow this data for 1 hour", "Always allow Claude to see this data"])
+        #expect(longer([meal("Oats"), meal("Rice")]) == ["Allow changes to your food log for 1 hour", "Always allow Claude to change your food log"])
+        #expect(longer([change(.activities, "log strength sets", "Squat")])?.last == "Always allow Claude to change your strength sets")
+        #expect(longer([meal("Oats"), change(.notes, "add a note", "Tired")]) == ["Allow changes like these for 1 hour", "Always allow Claude to make changes like these"])
+        #expect(longer([change(.food, "delete a meal", "Oats", deletes: true)]) == nil)
+        #expect(longer([meal("Rice"), change(.food, "delete a meal", "Oats", deletes: true)])?.last == "Always allow Claude to change your food log")
+    }
+
+    @Test("A question for one kind says what is in it")
+    func includes() {
+        func includes(_ requests: [AccessRequest]) -> String? {
+            ApprovalQuestion.questions(pending(requests.map { (claude, $0) }))[0].includes(text)
+        }
+        #expect(includes([nights(7)]) == DataKind.sleep.includes)
+        #expect(includes([nights(7), nights(1)]) == DataKind.sleep.includes)
+        #expect(includes([nights(7), nights(7, .weight)]) == nil)
+        #expect(includes([meal("Oats")]) == nil)
+        #expect(includes([.read([DataNeed(.activities, .days(today, today))], subject: "“Upper” from today")])?.hasPrefix("Everything your watch recorded") == true)
     }
 }

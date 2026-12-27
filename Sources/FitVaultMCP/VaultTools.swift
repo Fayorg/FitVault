@@ -65,16 +65,10 @@ public struct VaultTools: Sendable {
         await answer(name, arguments: arguments).result
     }
 
-    func answer(_ name: String, arguments: [String: Value]?, withholding keys: [String] = []) async -> ToolAnswer {
+    func answer(_ name: String, arguments: [String: Value]?) async -> ToolAnswer {
         await ToolAnswer.catching {
             applySettings()
-            var value = try await dispatch(name, Arguments(arguments))
-            if case .object(var object) = value, !keys.isEmpty {
-                keys.forEach { object[$0] = nil }
-                object["not_shared"] = .string("Left out: \(keys.joined(separator: ", ")). The user wasn't asked about this and no question is open. Call request_access if you need it.")
-                value = .object(object)
-            }
-            return Output.json(value)
+            return Output.json(try await dispatch(name, Arguments(arguments)))
         }
     }
 
@@ -85,19 +79,21 @@ public struct VaultTools: Sendable {
     func dispatch(_ name: String, _ arguments: Arguments) async throws -> Value {
         switch name {
         case "vault_overview": return try await overview()
-        case "daily_metrics": return try await dailyMetrics(arguments)
-        case "weekly_summary": return try await weeklySummary(arguments)
-        case "weight_trend": return try await weightTrend(arguments)
+        case "read_sleep": return try await readSleep(arguments)
+        case "read_heart_rate": return try await readHeartRate(arguments)
+        case "read_stress": return try await readStress(arguments)
+        case "read_steps": return try await readSteps(arguments)
+        case "read_weight": return try await readWeight(arguments)
         case "list_activities": return try await listActivities(arguments)
-        case "activity_detail": return try await activityDetail(arguments)
-        case "activity_fit": return try await activityFIT(arguments)
-        case "sleep": return try await sleep(arguments)
-        case "sleep_stages": return try await sleepStages(arguments)
-        case "recovery": return try await recovery(arguments)
-        case "training_plan": return try await trainingPlan(arguments)
-        case "nutrition_log": return try await nutritionLog(arguments)
-        case "strength_log": return try await strengthLog(arguments)
-        case "coaching_context": return try await coachingContext()
+        case "read_activity": return try await readActivity(arguments)
+        case "read_strength": return try await readStrength(arguments)
+        case "read_food": return try await readFood(arguments)
+        case "read_goals": return try await readGoals(arguments)
+        case "read_training_plan": return try await readTrainingPlan(arguments)
+        case "read_meal_plan": return try await readMealPlan(arguments)
+        case "read_notes": return try await readNotes(arguments)
+        case "read_profile": return try await readProfile()
+        case "read_days": return try await readDays(arguments)
         case "weekly_checkin": return try weeklyCheckin(arguments)
         case "describe_schema": return try await describeSchema()
         case "run_sql": return try await runSQL(arguments)
@@ -111,20 +107,12 @@ public struct VaultTools: Sendable {
         case "save_grocery_list": return try await saveGroceryList(arguments)
         case "add_note": return try await addNote(arguments)
         case "delete_entry": return try await deleteEntry(arguments)
-        default: throw ToolError("Unknown tool '\(name)'.")
+        default: throw Self.unknown(name)
         }
     }
 
-    func period(_ arguments: Arguments, defaultDays: Int, maxDays: Int) throws -> (from: String, to: String) {
-        let end = try arguments.date("to", today: today) ?? today
-        let start = try arguments.date("from", today: today) ?? end.adding(days: -(defaultDays - 1))
-        guard start <= end else {
-            throw ToolError("'from' must be on or before 'to'.")
-        }
-        guard (start...end).dayCount <= maxDays else {
-            throw ToolError("Ask for at most \(maxDays) days at a time.")
-        }
-        return (start.description, end.description)
+    static func unknown(_ name: String) -> ToolError {
+        ToolError("Unknown tool '\(name)'. FitVault's tools change with updates. If yours are from an older version, ask the user to restart this app, then use the new ones.")
     }
 
     func withTimeout(_ seconds: TimeInterval, _ body: @escaping @Sendable () async throws -> Value) async throws -> Value {
@@ -149,7 +137,7 @@ public struct VaultTools: Sendable {
         return .object([
             "week_start": .string(start.description),
             "week_end": .string(start.adding(days: 6).description),
-            "instructions": .string(Prompts.weeklyCheckin(start: start)),
+            "instructions": .string(Prompts.weeklyCheckin(start: start, today: today)),
         ])
     }
 
@@ -157,8 +145,6 @@ public struct VaultTools: Sendable {
         switch uri {
         case "fitvault://schema":
             return Output.json(try await describeSchema())
-        case "fitvault://profile":
-            return Output.json(try await profileResource())
         default:
             throw MCPError.invalidParams("Unknown resource '\(uri)'.")
         }

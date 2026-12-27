@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Settings for asking before AI apps")
 struct AIPermissionTests {
-    let permission = AIPermission(client: "claude-code|/Applications/A.app", name: "Claude Code in A", kinds: ["sleep"], changes: true)
+    let permission = AIPermission(client: "claude-code|/Applications/A.app", name: "Claude Code in A", reads: ["sleep"], changes: ["food"])
 
     @Test("Asking is on for new and older settings, and off stays off")
     func saving() throws {
@@ -22,6 +22,8 @@ struct AIPermissionTests {
         let list = try JSONDecoder().decode(Settings.self, from: Data(#"{"askBeforeAI":true,"aiPermissions":[{"client":1}]}"#.utf8))
         #expect(list.askBeforeAI)
         #expect(list.aiPermissions.isEmpty)
+        let earlier = try JSONDecoder().decode(Settings.self, from: Data(#"{"aiPermissions":[{"client":"a","name":"A","kinds":["health"],"changes":true}]}"#.utf8))
+        #expect(earlier.aiPermissions.isEmpty)
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(Settings.self, from: Data(#"{"askBeforeAI":"yes"}"#.utf8))
         }
@@ -32,7 +34,7 @@ struct AIPermissionTests {
         let here = Settings(askBeforeAI: true, aiPermissions: [permission], aiAskingSince: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(here.withoutThisMac().aiPermissions.isEmpty)
         #expect(here.withoutThisMac().aiAskingSince == nil)
-        let restored = here.restoring(Settings(askBeforeAI: false, aiPermissions: [AIPermission(client: "other", name: "Other", changes: true)]))
+        let restored = here.restoring(Settings(askBeforeAI: false, aiPermissions: [AIPermission(client: "other", name: "Other", changes: ["food"])]))
         #expect(restored.askBeforeAI)
         #expect(restored.aiPermissions == [permission])
         #expect(restored.aiAskingSince == here.aiAskingSince)

@@ -17,7 +17,7 @@ struct AIPrivacySection: View {
                 set: { value in model.update { $0.askBeforeAI = value } }
             )) {
                 Text("Ask me before AI apps read or change data")
-                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change.\(isLockOn ? " The lock in Security keeps this on." : "")")
+                Text("A question opens under the menu bar. Allow lasts 10 minutes for the same data and counts once for a change. Deleting always asks.\(isLockOn ? " The lock in Security keeps this on." : "")")
             }
             .disabled(isLockOn)
             if model.settings.askBeforeAI {
@@ -79,7 +79,11 @@ struct AIPrivacySection: View {
     }
 
     func summary(_ permission: AIPermission) -> String {
-        let titles = permission.kinds.compactMap(DataKind.init).map(\.title)
-        return "Always allowed: " + (titles + (permission.changes ? ["All changes"] : [])).joined(separator: "; ")
+        let reads = permission.reads.compactMap(DataKind.init).map(\.title)
+        let changes = permission.changes.compactMap(DataKind.init).map(\.changeTitle)
+        return [("Can always see", reads), ("Can always change", changes)]
+            .filter { !$0.1.isEmpty }
+            .map { "\($0.0): \($0.1.joined(separator: "; "))" }
+            .joined(separator: "\n")
     }
 }

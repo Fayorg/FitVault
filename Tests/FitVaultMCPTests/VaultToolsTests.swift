@@ -62,6 +62,13 @@ struct VaultToolsTests {
         #expect(ToolCatalog.writeTools.allSatisfy { $0.annotations.readOnlyHint == false })
     }
 
+    @Test("The tool list stays small enough to send with every chat")
+    func size() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        #expect(try encoder.encode([ToolCatalog.requestAccess] + ToolCatalog.all).count < 20_000)
+    }
+
     @Test("Schemas only use the JSON Schema subset that Gemini and OpenAI clients accept")
     func portableSchemas() {
         let keywords: Set<String> = ["type", "description", "enum", "items", "properties", "required"]
@@ -103,11 +110,11 @@ struct VaultToolsTests {
         }
     }
 
-    @Test("Daily metrics return one row per day with weights and averages")
-    func dailyMetrics() async throws {
+    @Test("read_days returns one row per day with only the kinds asked for")
+    func readDays() async throws {
         let harness = try Harness()
         try await harness.seed()
-        let result = try await harness.call("daily_metrics", ["from": "2026-12-10", "to": "today"])
+        let result = try await harness.call("read_days", ["data": ["weight", "activities", "steps"], "from": "2026-12-10", "to": "today"])
         #expect(!result.isError)
         let days = rows(result.json)
         #expect(days.count == 7)
@@ -116,15 +123,82 @@ struct VaultToolsTests {
         #expect(days.first?["weight_kg"] as? Double == 73.0)
         #expect(days.first?["weight_avg7_kg"] != nil)
         #expect(days.last?["steps"] as? Int == 8013)
-        let monday = days.first { $0["date"] as? String == "2026-12-14" }
-        #expect(monday?["activities"] as? String == "running")
+        #expect(days.first { $0["date"] as? String == "2026-12-14" }?["activities"] as? String == "running")
+        #expect(days.first?.keys.contains("resting_hr") == false)
+        #expect(days.first?.keys.contains("sleep_h") == false)
+        let every = try await harness.call("read_days", ["data": .array(VaultTools.comparable.map { .string($0.rawValue) })])
+        #expect(!every.isError)
+        #expect(rows(every.json).count == 7)
     }
 
-    @Test("Weight trend reports the rate of change")
-    func weightTrend() async throws {
+    @Test("read_days by week adds up and averages whole weeks")
+    func readWeeks() async throws {
         let harness = try Harness()
         try await harness.seed()
-        let result = try await harness.call("weight_trend", ["from": "2026-12-03"])
+        _ = try await harness.call("log_strength", ["exercise": "Squat", "sets": [["reps": 5, "weight_kg": 100], ["reps": 5, "weight_kg": 100]]])
+        _ = try await harness.call("log_meal", ["description": "Rice", "kcal": 700])
+        let result = try await harness.call("read_days", ["data": .array(VaultTools.comparable.map { .string($0.rawValue) }), "by": "week", "from": "2026-12-09"])
+        #expect(!result.isError, "\(result.json)")
+        let weeks = rows(result.json)
+        #expect(weeks.map { $0["week_start"] as? String } == ["2026-12-07", "2026-12-14"])
+        let last = try #require(weeks.last)
+        #expect(last["sessions"] as? Int == 2)
+        #expect(last["strength_sessions"] as? Int == 1)
+        #expect(last["training_min"] as? Double == 90)
+        #expect(last["strength_volume_kg"] as? Double == 1000)
+        #expect(last["avg_steps"] as? Double == 8012)
+        #expect(last["avg_weight_kg"] as? Double == 73.5)
+        #expect(last["weight_change_kg"] as? Double == 0.6)
+        #expect(last["avg_kcal_eaten"] as? Double == 700)
+        #expect(last["days_with_food"] as? Int == 1)
+        #expect(weeks.first?["sessions"] as? Int == 0)
+        #expect(weeks.first?["weight_change_kg"] is NSNull)
+    }
+
+    @Test("Heart rate, stress and steps come per day, and during the day when asked")
+    func duringTheDay() async throws {
+        let harness = try Harness()
+        try await harness.seed()
+        try await harness.database.writer.write { db in
+            let start = Int(CalendarDate("2026-12-16")!.startOfDay(in: TimeZone(identifier: "UTC")!).timeIntervalSince1970) * 1000
+            let bodies = [
+                "heartRate": #"{"startTimestampGMT":"2026-12-16T00:00:00.0","heartRateValues":[[\#(start),50],[\#(start + 120_000),60],[\#(start + 240_000),null],[\#(start + 900_000),70]]}"#,
+                "bodyBattery": #"{"startTimestampGMT":"2026-12-16T00:00:00.0","bodyBatteryValuesArray":[[\#(start),40],[\#(start + 3_600_000),55]]}"#,
+                "hrvReadings": #"{"hrvReadings":[{"hrvValue":61,"readingTimeLocal":"2026-12-16T01:05:00.0"}]}"#,
+            ]
+            for (dataset, body) in bodies {
+                try db.execute(sql: """
+                    INSERT INTO raw_payload (dataset, key, date, fetched_at, changed_at, http_status, sha256, body)
+                    VALUES (?, '2026-12-16', '2026-12-16', '', '', 200, 'x', ?)
+                    """, arguments: [dataset, body])
+            }
+        }
+        let week = try #require(try await harness.call("read_heart_rate").json as? [String: Any])
+        #expect(rows(week["days"]).count == 7)
+        #expect((week["average"] as? [String: Any])?["resting_hr"] as? Double == 52)
+        #expect(week["during_day"] == nil)
+        let heart = try #require(try await harness.call("read_heart_rate", ["during_day": true]).json as? [String: Any])
+        let today = try #require((heart["during_day"] as? [[String: Any]])?.first)
+        #expect(rows(today["heart_rate"]).map { $0["time"] as? String } == ["00:00", "00:15"])
+        #expect(rows(today["heart_rate"]).first?["avg"] as? Int == 55)
+        #expect(rows(today["heart_rate"]).first?["min"] as? Int == 50)
+        #expect(rows(today["heart_rate"]).first?["max"] as? Int == 60)
+        #expect(rows(today["hrv"]).first?["ms"] as? Int == 61)
+        #expect(today["blood_oxygen"] as? String == "Nothing recorded for this day.")
+        let stress = try #require(try await harness.call("read_stress", ["during_day": true, "every_min": 60]).json as? [String: Any])
+        #expect(rows((stress["during_day"] as? [[String: Any]])?.first?["body_battery"]).map { $0["avg"] as? Int } == [40, 55])
+        let steps = try #require(try await harness.call("read_steps", ["from": "today"]).json as? [String: Any])
+        #expect(rows(steps["days"]).first?["steps"] as? Int == 8013)
+        let quiet = try #require(try await harness.call("read_steps", ["during_day": true]).json as? [String: Any])
+        #expect((quiet["during_day"] as? [[String: Any]])?.first?["steps"] as? String == "Nothing recorded for this day.")
+        #expect(try await harness.call("read_heart_rate", ["during_day": true, "from": "2026-12-01"]).isError)
+    }
+
+    @Test("Weight reports the rate of change")
+    func weight() async throws {
+        let harness = try Harness()
+        try await harness.seed()
+        let result = try await harness.call("read_weight", ["from": "2026-12-03"])
         let summary = (result.json as? [String: Any])?["summary"] as? [String: Any]
         #expect((summary?["change_kg"] as? Double ?? 0) > 0)
         #expect((summary?["rate_kg_per_week"] as? Double ?? 0) > 0)
@@ -137,9 +211,9 @@ struct VaultToolsTests {
         let result = try await harness.call("list_activities", ["type": "strength"])
         let list = rows(result.json)
         #expect(list.map { $0["id"] as? Int } == [1])
-        let detail = try await harness.call("activity_detail", ["id": 1])
+        let detail = try await harness.call("read_activity", ["id": 1])
         #expect(!detail.isError)
-        let missing = try await harness.call("activity_detail", ["id": 99])
+        let missing = try await harness.call("read_activity", ["id": 99])
         #expect(missing.isError)
     }
 
@@ -149,7 +223,7 @@ struct VaultToolsTests {
         let first = try await harness.call("log_meal", ["description": "Oats, milk, whey", "kcal": 650, "protein_g": 45, "carbs_g": 80, "fat_g": 15, "meal": "breakfast"])
         #expect(!first.isError)
         _ = try await harness.call("log_meal", ["description": "Chicken rice", "kcal": 800, "protein_g": 55.5, "date": "today"])
-        let log = try await harness.call("nutrition_log", [:])
+        let log = try await harness.call("read_food")
         let totals = rows((log.json as? [String: Any])?["daily_totals"])
         #expect(totals.count == 1)
         #expect(totals.first?["kcal"] as? Double == 1450)
@@ -169,7 +243,7 @@ struct VaultToolsTests {
         ])
         #expect(!logged.isError)
         _ = try await harness.call("log_strength", ["exercise": "Bench press", "sets": [["reps": 5, "weight_kg": 67.5]]])
-        let log = try await harness.call("strength_log", ["exercise": "bench"])
+        let log = try await harness.call("read_strength", ["exercise": "bench"])
         let sets = rows((log.json as? [String: Any])?["sets"])
         #expect(Set(sets.compactMap { $0["set_number"] as? Int }) == [1, 2, 3])
         let summary = rows((log.json as? [String: Any])?["summary"])
@@ -184,9 +258,8 @@ struct VaultToolsTests {
         _ = try await harness.call("set_goal", ["kind": "bodyweight", "target": "78 kg", "target_date": "2027-08-31"])
         let second = try await harness.call("set_goal", ["kind": "Bodyweight", "target": "80 kg", "target_date": "2027-08-31"])
         #expect((second.json as? [String: Any])?["retired_goals"] as? Int == 1)
-        let context = try await harness.call("coaching_context")
-        let goals = rows((context.json as? [String: Any])?["goals"])
-        #expect(goals.map { $0["target"] as? String } == ["80 kg"])
+        #expect(rows(try await harness.call("read_goals").json).map { $0["target"] as? String } == ["80 kg"])
+        #expect(rows(try await harness.call("read_goals", ["include_past": true]).json).map { $0["target"] as? String } == ["80 kg", "78 kg"])
     }
 
     @Test("Training plans can be created, updated and replaced")
@@ -196,7 +269,9 @@ struct VaultToolsTests {
         let ids = ((created.json as? [String: Any])?["ids"] as? [Int]) ?? []
         #expect(ids.count == 2)
         let done = try await harness.call("update_training", ["id": .int(ids[0]), "status": "done", "status_notes": "Felt strong"])
-        #expect((done.json as? [String: Any])?["status"] as? String == "done")
+        let changed = try #require(done.json as? [String: Any])
+        #expect(changed["id"] as? Int == ids[0])
+        #expect(changed["changed"] as? [String: String] == ["status": "done", "status_notes": "Felt strong"])
         let bad = try await harness.call("update_training", ["id": .int(ids[0]), "status": "maybe"])
         #expect(bad.isError)
         let replaced = try await harness.call("plan_training", ["sessions": [["date": "2026-12-17", "title": "Upper B"], ["date": "2026-12-19", "title": "Lower B"]], "replace_existing": true])
@@ -252,8 +327,12 @@ struct VaultToolsTests {
         let objects = (schema.json as? [String: Any])?["objects"] as? [String: Any]
         #expect(objects?["v_week"] != nil)
         #expect(objects?["grdb_migrations"] == nil)
-        let weeks = try await harness.call("weekly_summary", ["weeks": 2])
-        #expect(rows(weeks.json).map { $0["week_start"] as? String } == ["2026-12-07", "2026-12-14"])
+        let data = try #require(object?["data"] as? [String: Any])
+        #expect((data["weight"] as? [String: Any])?["days"] as? Int == 14)
+        #expect((data["weight"] as? [String: Any])?["last"] as? String == "2026-12-16")
+        #expect((data["steps"] as? [String: Any])?["days"] as? Int == 14)
+        #expect((data["sleep"] as? [String: Any])?["days"] as? Int == 0)
+        #expect(data["goals"] == nil)
     }
 
     @Test("15-minute steps are described, covered and summed per day")
@@ -274,8 +353,11 @@ struct VaultToolsTests {
         #expect((object?["objects"] as? [String: Any])?["steps_interval"] != nil)
         #expect((object?["notes"] as? [String: Any])?["steps_interval"] != nil)
         let overview = try await harness.call("vault_overview")
-        let coverage = ((overview.json as? [String: Any])?["coverage"] as? [String: Any])?["steps_interval"] as? [String: Any]
-        #expect(coverage?["rows"] as? Int == 96)
+        let coverage = ((overview.json as? [String: Any])?["data"] as? [String: Any])?["steps_during_day"] as? [String: Any]
+        #expect(coverage?["days"] as? Int == 1)
+        let curve = try await harness.call("read_steps", ["during_day": true, "from": "2026-12-13", "to": "2026-12-13"])
+        let quarters = ((curve.json as? [String: Any])?["during_day"] as? [[String: Any]])?.first
+        #expect(rows(quarters?["steps"]).map { $0["steps"] as? Int } == [100, 100, 100, 100])
         let sums = try await harness.call("run_sql", ["sql": "SELECT date, SUM(steps) AS steps FROM steps_interval GROUP BY date"])
         #expect(rows(sums.json).first?["steps"] as? Int == 400)
     }
@@ -306,13 +388,15 @@ struct VaultToolsTests {
             }
         }
 
-        let latest = try await harness.call("sleep_stages")
-        let nights = (latest.json as? [String: Any])?["nights"] as? [[String: Any]] ?? []
+        func stages(_ harness: Harness, _ arguments: [String: Value] = [:]) async throws -> [[String: Any]] {
+            let result = try await harness.call("read_sleep", arguments.merging(["stages": true]) { old, _ in old })
+            return (result.json as? [String: Any])?["stages"] as? [[String: Any]] ?? []
+        }
+
+        let nights = try await stages(harness)
         #expect(nights.count == 1)
         let night = try #require(nights.first)
         #expect(night["date"] as? String == "2026-12-16")
-        #expect(night["bedtime"] as? String == "2026-12-16T00:20:00")
-        #expect(night["sleep_h"] as? Double == 7.5)
         let stretches = rows(night["segments"])
         #expect(stretches.map { $0["stage"] as? String } == ["light", "deep", "awake", "rem"])
         #expect(stretches.first?["start"] as? String == "2026-12-16T00:20")
@@ -325,36 +409,33 @@ struct VaultToolsTests {
         #expect(summary?["longest_sleep_min"] as? Double == 59)
         #expect(summary?["deep_min"] as? Double == 48)
 
-        let range = try await harness.call("sleep_stages", ["from": "2026-12-14", "to": "2026-12-16"])
-        let three = (range.json as? [String: Any])?["nights"] as? [[String: Any]] ?? []
+        let three = try await stages(harness, ["from": "2026-12-14", "to": "2026-12-16"])
         #expect(three.map { $0["date"] as? String } == ["2026-12-14", "2026-12-15", "2026-12-16"])
         #expect((three.first?["missing"] as? String)?.hasPrefix("Not downloaded yet") == true)
         #expect((three[1]["missing"] as? String)?.contains("no stage timeline") == true)
         #expect(three[2]["missing"] == nil)
 
-        let archived = try await harness.call("sleep_stages", ["date": "2026-10-01"])
-        let old = ((archived.json as? [String: Any])?["nights"] as? [[String: Any]])?.first
+        let old = try await stages(harness, ["from": "2026-10-01", "to": "2026-10-01"]).first
         #expect((old?["missing"] as? String)?.contains("archived") == true)
         #expect((old?["missing"] as? String)?.contains("20 archived days a day") == true)
 
-        #expect(try await harness.call("sleep_stages", ["date": "2026-12-16", "from": "2026-12-14"]).isError)
-        #expect(try await harness.call("sleep_stages", ["from": "2026-11-01", "to": "2026-12-16"]).isError)
-        let none = try await harness.call("sleep_stages", ["date": "2026-12-01"])
-        #expect(((none.json as? [String: Any])?["note"] as? String)?.contains("No sleep") == true)
+        #expect(try await harness.call("read_sleep", ["stages": true, "from": "2026-11-01", "to": "2026-12-16"]).isError)
+        #expect(try await stages(harness, ["from": "2026-12-01", "to": "2026-12-01"]).isEmpty)
 
         let off = try Harness()
         try await off.database.writer.write { db in
             try db.execute(sql: "INSERT INTO sleep (date, duration_s) VALUES ('2026-12-16', 27000)")
         }
-        let offNight = (((try await off.call("sleep_stages")).json as? [String: Any])?["nights"] as? [[String: Any]])?.first
+        let offNight = try await stages(off).first
         #expect((offNight?["missing"] as? String)?.contains("Connect web is off") == true)
 
-        let sleep = try await harness.call("sleep", ["from": "2026-12-15"])
-        let flags = rows((sleep.json as? [String: Any])?["nights"]).map { $0["timeline"] as? Int }
-        #expect(flags == [0, 1])
+        let sleep = try #require(try await harness.call("read_sleep", ["from": "2026-12-15"]).json as? [String: Any])
+        #expect(rows(sleep["nights"]).map { $0["has_stages"] as? Int } == [0, 1])
+        #expect(rows(sleep["nights"]).last?["sleep_h"] as? Double == 7.5)
+        #expect(sleep["stages"] == nil)
         let overview = try await harness.call("vault_overview")
-        let coverage = ((overview.json as? [String: Any])?["coverage"] as? [String: Any])?["sleep_stage"] as? [String: Any]
-        #expect(coverage?["rows"] as? Int == 4)
+        let coverage = ((overview.json as? [String: Any])?["data"] as? [String: Any])?["sleep_stages"] as? [String: Any]
+        #expect(coverage?["days"] as? Int == 1)
         let schema = try await harness.call("describe_schema")
         #expect(((schema.json as? [String: Any])?["notes"] as? [String: Any])?["sleep_stage"] != nil)
     }
@@ -369,21 +450,33 @@ struct VaultToolsTests {
         #expect(!pragmaFunction.isError)
     }
 
-    @Test("Recovery, training plan and resources")
-    func recoveryAndResources() async throws {
+    @Test("Plans, notes, profile and resources")
+    func plansAndResources() async throws {
         let harness = try Harness()
-        try await harness.seed()
-        let recovery = try await harness.call("recovery", ["from": "2026-12-10"])
-        #expect(rows((recovery.json as? [String: Any])?["days"]).count == 7)
-        _ = try await harness.call("plan_training", ["sessions": [["date": "2026-12-18", "title": "Upper A"]]])
-        let plan = try await harness.call("training_plan")
-        #expect(rows(plan.json).map { $0["title"] as? String } == ["Upper A"])
-        let schema = try await harness.tools.resource("fitvault://schema")
-        #expect(schema.contains("strength_log"))
-        let profile = try await harness.tools.resource("fitvault://profile")
-        #expect(profile.contains("latest_weight"))
+        _ = try await harness.call("plan_training", ["sessions": [["date": "2026-12-18", "title": "Upper A"], ["date": "2027-03-01", "title": "Later"]]])
+        #expect(rows(try await harness.call("read_training_plan").json).map { $0["title"] as? String } == ["Upper A"])
+        _ = try await harness.call("plan_meals", ["meals": [["date": "tomorrow", "meal": "dinner", "title": "Pasta"]]])
+        _ = try await harness.call("save_grocery_list", ["items_md": "- Oats"])
+        let meals = try #require(try await harness.call("read_meal_plan").json as? [String: Any])
+        #expect(rows(meals["meals"]).map { $0["title"] as? String } == ["Pasta"])
+        #expect(rows(meals["grocery_lists"]).map { $0["items_md"] as? String } == ["- Oats"])
+        _ = try await harness.call("add_note", ["text": "Sore knee", "tags": "Injury, knee"])
+        _ = try await harness.call("add_note", ["text": "Good week", "tags": "checkin"])
+        #expect(rows(try await harness.call("read_notes").json).map { $0["text"] as? String } == ["Good week", "Sore knee"])
+        #expect(rows(try await harness.call("read_notes", ["tag": "injury"]).json).map { $0["text"] as? String } == ["Sore knee"])
+        try await harness.database.writer.write { db in
+            try db.execute(sql: "INSERT INTO profile (key, value, source, updated_at) VALUES ('height_cm', '180', 'test', '')")
+            for (date, value) in [("2026-12-01", 50.0), ("2026-12-02", 50), ("2026-12-10", 51)] {
+                try db.execute(sql: "INSERT INTO vo2max (date, sport, value) VALUES (?, 'running', ?)", arguments: [date, value])
+            }
+        }
+        let profile = try #require(try await harness.call("read_profile").json as? [String: Any])
+        #expect(rows(profile["profile"]).first?["value"] as? String == "180")
+        #expect(rows(profile["vo2max"]).map { $0["since"] as? String } == ["2026-12-10", "2026-12-01"])
+        #expect(try await harness.tools.resource("fitvault://schema").contains("strength_log"))
+        #expect(FitVaultServer.resources.map(\.uri) == ["fitvault://schema"])
         await #expect(throws: (any Error).self) {
-            _ = try await harness.tools.resource("fitvault://nope")
+            _ = try await harness.tools.resource("fitvault://profile")
         }
     }
 
@@ -409,7 +502,7 @@ struct VaultToolsTests {
         #expect(object["week_end"] as? String == "2026-12-13")
         let instructions = try #require(object["instructions"] as? String)
         #expect(instructions.contains("2026-12-07 to 2026-12-13"))
-        #expect(instructions.contains("coaching_context"))
+        #expect(instructions.contains("read_goals"))
         let explicit = try await harness.call("weekly_checkin", ["week_start": "today"])
         #expect((explicit.json as? [String: Any])?["week_start"] as? String == "2026-12-14")
         #expect(try await harness.call("weekly_checkin", ["week_start": "soon"]).isError)

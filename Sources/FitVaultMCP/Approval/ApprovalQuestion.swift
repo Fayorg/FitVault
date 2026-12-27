@@ -45,18 +45,43 @@ public struct ApprovalQuestion: Sendable, Identifiable, Equatable {
     }
 
     public func headline(_ text: AccessText) -> String {
-        guard approvals.count > 1 else {
-            return approvals.first.map { text.headline($0.request) } ?? ""
-        }
-        return isChange ? "make \(approvals.count) changes" : text.headline(.read(needs))
+        isChange && approvals.count > 1 ? "make \(approvals.count) changes" : text.headline(request)
+    }
+
+    public func includes(_ text: AccessText) -> String? {
+        text.includes(request)
     }
 
     public func items(_ text: AccessText) -> [Item] {
         if isChange {
             return approvals.map { Item(title: approvals.count > 1 ? text.headline($0.request).capitalizedFirst : nil, lines: text.lines($0.request)) }
         }
-        let lines = approvals.count == 1 ? text.lines(approvals[0].request) : text.lines(.read(needs))
+        let lines = text.lines(request)
         return lines.isEmpty ? [] : [Item(title: nil, lines: lines)]
+    }
+
+    public var longer: (hour: String, always: String)? {
+        guard isChange else {
+            let dated = needs.contains { $0.kind.isDated }
+            return ("Allow this data for 1 hour\(dated ? ", any date" : "")", "Always allow \(caller.name) to see this data")
+        }
+        let kinds = Set(approvals.compactMap { approval -> DataKind? in
+            guard case .change(let change) = approval.request, !change.deletes else {
+                return nil
+            }
+            return change.kind
+        })
+        guard let kind = kinds.first else {
+            return nil
+        }
+        guard kinds.count == 1 else {
+            return ("Allow changes like these for 1 hour", "Always allow \(caller.name) to make changes like these")
+        }
+        return ("Allow changes to \(kind.changeNoun) for 1 hour", "Always allow \(caller.name) to change \(kind.changeNoun)")
+    }
+
+    private var request: AccessRequest {
+        approvals.count == 1 ? approvals[0].request : .read(needs)
     }
 
     private var needs: [DataNeed] {

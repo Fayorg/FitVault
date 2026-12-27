@@ -28,7 +28,7 @@ struct FITToolHarness {
     }
 
     func call(_ arguments: [String: Value]) async -> (text: String, isError: Bool) {
-        let result = await tools.call("activity_fit", arguments: arguments)
+        let result = await tools.call("read_activity", arguments: arguments)
         guard case .text(let text, _, _) = result.content.first else {
             return ("", true)
         }
@@ -40,17 +40,17 @@ struct FITToolHarness {
     }
 }
 
-@Suite("activity_fit tool")
+@Suite("read_activity tool")
 struct ActivityFITToolTests {
     @Test("Is listed with the read tools")
     func listed() throws {
         let harness = try FITToolHarness()
         defer { harness.cleanUp() }
-        let tool = try #require(harness.tools.tools.first { $0.name == "activity_fit" })
+        let tool = try #require(harness.tools.tools.first { $0.name == "read_activity" })
         #expect(tool.annotations.readOnlyHint == true)
     }
 
-    @Test("Decodes a stored file")
+    @Test("Returns what Garmin stored next to what the watch recorded")
     func decodes() async throws {
         let harness = try FITToolHarness()
         defer { harness.cleanUp() }
@@ -60,15 +60,30 @@ struct ActivityFITToolTests {
         let activity = try #require(json["activity"] as? [String: Any])
         #expect(activity["id"] as? Int == 5)
         #expect(activity["name"] as? String == "Morning run")
-        let file = try #require(json["file"] as? [String: Any])
+        #expect(Set(json.keys) == ["activity", "exercise_sets", "workout_steps", "logged_sets", "recorded"])
+        let recorded = try #require(json["recorded"] as? [String: Any])
+        let file = try #require(recorded["file"] as? [String: Any])
         #expect(file["checksum_valid"] as? Bool == true)
-        #expect(json["records"] == nil)
+        #expect(recorded["records"] == nil)
     }
 
-    @Test("Explains bad arguments and missing files", arguments: [
+    @Test("The time series comes only when it is asked for", arguments: [
+        ([:], [.summary, .laps, .sets]),
+        (["max_points": 10], [.summary, .laps, .sets, .records]),
+        (["from_s": 0], [.summary, .laps, .sets, .records]),
+        (["fields": ["heart_rate"]], [.summary, .laps, .sets, .records]),
+        (["sections": ["records"]], [.records]),
+        (["sections": ["summary"], "max_points": 10], [.summary]),
+    ] as [([String: Value], Set<ActivityFITOptions.Section>)])
+    func timeSeries(arguments: [String: Value], sections: Set<ActivityFITOptions.Section>) throws {
+        let harness = try FITToolHarness()
+        defer { harness.cleanUp() }
+        #expect(try harness.tools.fileOptions(Arguments(arguments), Settings()).sections == sections)
+    }
+
+    @Test("Explains bad arguments", arguments: [
         (["sections": .string("laps")], "'id' is required."),
         (["id": .int(99)], "No activity with id 99."),
-        (["id": .int(6)], "The original file hasn't been downloaded yet."),
         (["id": .int(5), "sections": .string("laps,gps")], "Unknown section 'gps'."),
         (["id": .int(5), "max_points": .int(-1)], "'max_points' must be 0 or more."),
         (["id": .int(5), "from_s": .int(600), "to_s": .int(60)], "'from_s' must be before 'to_s'."),
@@ -81,12 +96,16 @@ struct ActivityFITToolTests {
         #expect(result.text.contains(message))
     }
 
-    @Test("Says so when the setup has no activity files")
-    func noActivitiesFolder() async throws {
-        let harness = try FITToolHarness(activities: false)
+    @Test("Without the file the rest is still there", arguments: [
+        (true, 6, "The original file hasn't been downloaded yet."),
+        (false, 5, "Activity files are not available"),
+    ])
+    func missingFile(activities: Bool, id: Int, message: String) async throws {
+        let harness = try FITToolHarness(activities: activities)
         defer { harness.cleanUp() }
-        let result = await harness.call(["id": .int(5)])
-        #expect(result.isError)
-        #expect(result.text.contains("Activity files are not available"))
+        let result = await harness.call(["id": .int(id)])
+        #expect(!result.isError)
+        #expect(result.text.contains(message))
+        #expect(result.text.contains(" run"))
     }
 }

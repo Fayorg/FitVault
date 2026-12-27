@@ -151,7 +151,7 @@ private final class LockedHarness {
         return first
     }
 
-    func ask(_ tool: String = "sleep") async throws -> ToolAnswer {
+    func ask(_ tool: String = "read_sleep") async throws -> ToolAnswer {
         try await ToolRunner(vault: outside).call(tool, arguments: ["from": "today"], client: ClientInfo(name: "claude-code"))
     }
 }
