@@ -6,7 +6,7 @@ It's off by default. Set it up on the welcome screen or in Settings > **Security
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/security-setup-dark.png">
-  <img src="images/security-setup-light.png" width="500" alt="Setting a password, with the choice between a password and a PIN">
+  <img src="images/security-setup-light.png" width="540" alt="Setting a password, with the choice between a password and a PIN">
 </picture>
 
 You get 12 recovery words too. They open everything if you forget your password. **Keep them somewhere other than your Mac.** They stay hidden while you type them, and FitVault keeps the windows that show them out of screenshots.
@@ -27,7 +27,7 @@ After 5 wrong tries, you have to wait before the next one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/unlock-dark.png">
-  <img src="images/unlock-light.png" width="420" alt="The window that asks for your PIN or Touch ID when FitVault starts">
+  <img src="images/unlock-light.png" width="460" alt="The window that asks for your PIN or Touch ID when FitVault starts">
 </picture>
 
 ## What changes
@@ -43,7 +43,7 @@ Restart your AI apps after you turn it on, because an app that was already conne
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/security-dark.png">
-  <img src="images/security-light.png" width="540" alt="The Security settings with a PIN, Touch ID, and what the lock protects">
+  <img src="images/security-light.png" width="640" alt="The Security settings with a PIN, Touch ID, and what the lock protects">
 </picture>
 
 An AI app that can control your mouse could click **Allow** by itself. If you use one, turn on **Use Touch ID to allow AI requests**.
