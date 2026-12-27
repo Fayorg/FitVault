@@ -1,8 +1,8 @@
 import ArgumentParser
 import FitVaultCore
+import FitVaultMCP
 import Foundation
 import GarminFIT
-import GarminPersonalAPI
 
 struct FitCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
@@ -49,39 +49,26 @@ struct FitCommand: AsyncParsableCommand {
     }
 
     func run() async throws {
-        let vault = options.vault
-        let reader = try vault.openReadOnlyDatabase()
-        let loader = ActivityFITLoader(reader: reader, activities: vault.activityFiles) {
-            (try? vault.loadSettings()) ?? Settings()
-        }
         if checkAll {
-            try await check(loader)
+            guard !options.isLocked else {
+                throw CommandError("--check-all doesn't work while your vault is locked.")
+            }
+            let vault = options.vault
+            try await check(ActivityFITLoader(reader: vault.openReadOnlyDatabase(), activities: vault.activityFiles) {
+                (try? vault.loadSettings()) ?? Settings()
+            })
             return
         }
-        let loaded: LoadedActivityFIT
-        do {
-            loaded = try await loader.load(id: id ?? 0)
-        } catch let error as ActivityFITError {
-            Console.error(error.description)
-            throw ExitCode.failure
-        }
-        let output: JSONValue
-        if messages {
-            output = ActivityFITReport.messages(loaded, includeLocation: gps)
-        } else {
-            let chosen = Set(sections.compactMap(ActivityFITOptions.Section.init(rawValue:)))
-            let report = ActivityFITOptions(
-                sections: chosen.isEmpty ? Set(ActivityFITOptions.Section.allCases) : chosen,
-                maxPoints: maxPoints,
-                from: from,
-                to: to,
-                fields: fields,
-                includeLocation: gps,
-                byteBudget: .max
-            )
-            output = ActivityFITReport.build(loaded, options: report)
-        }
-        print(String(decoding: try output.data(prettyPrinted: true), as: UTF8.self))
+        try await options.run(.fit(AppCommand.Fit(
+            id: id ?? 0,
+            sections: Set(sections.compactMap(ActivityFITOptions.Section.init(rawValue:))),
+            maxPoints: maxPoints,
+            from: from,
+            to: to,
+            fields: fields,
+            includesLocation: gps,
+            showsMessages: messages
+        )))
     }
 
     func check(_ loader: ActivityFITLoader) async throws {

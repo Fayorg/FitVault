@@ -6,6 +6,7 @@ import Security
 public enum Keychain {
     public static let service = Paths.bundleIdentifier
     public static let apiKeyAccount = "garmin-personal-api-key"
+    static let apiKeyLabel = "FitVault Garmin Personal API key"
 
     public static func read(account: String, service: String = Keychain.service) throws -> String? {
         let query: [String: Any] = [
@@ -119,18 +120,17 @@ public struct APIKeyResolver: Sendable {
     }
 
     public var providers: [(APIKeySource, any APIKeyProvider)] {
-        var list: [(APIKeySource, any APIKeyProvider)] = []
+        guard !isLocked else {
+            return [(.vault, VaultAPIKeyProvider(secrets: secrets))]
+        }
+        var list: [(APIKeySource, any APIKeyProvider)] = [
+            (.environment, EnvironmentAPIKeyProvider()),
+            (.keychain, VaultAPIKeyProvider(secrets: secrets)),
+            (.garminConfigFile, FileAPIKeyProvider()),
+        ]
         if let explicitFile {
-            list.append((.explicitFile, FileAPIKeyProvider(url: explicitFile)))
+            list.insert((.explicitFile, FileAPIKeyProvider(url: explicitFile)), at: 0)
         }
-        if isLocked {
-            list.append((.vault, VaultAPIKeyProvider(secrets: secrets)))
-        }
-        list.append((.environment, EnvironmentAPIKeyProvider()))
-        if !isLocked {
-            list.append((.keychain, VaultAPIKeyProvider(secrets: secrets)))
-        }
-        list.append((.garminConfigFile, FileAPIKeyProvider()))
         return list
     }
 

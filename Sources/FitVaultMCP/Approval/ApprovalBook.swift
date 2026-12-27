@@ -59,7 +59,7 @@ struct ApprovalBook {
 
     func standing(of request: AccessRequest, client: String, now: Date) -> Standing {
         switch request {
-        case .read(let needs, _, _):
+        case .read(let needs, _, _, _):
             if needs.allSatisfy({ covers($0, client: client, now: now) }) {
                 return .allowed
             }
@@ -98,11 +98,11 @@ struct ApprovalBook {
         }
         refusals.removeAll { $0.client == client && request.asksForAll(of: $0.request) }
         switch (choice, request) {
-        case (.allow, .read(let needs, _, _)):
+        case (.allow, .read(let needs, _, _, _)):
             reads += needs.map { ReadGrant(client: client, need: $0, until: now + Self.shortStay) }
         case (.allow, .change(let change)):
             changes.append(ChangeGrant(client: client, fingerprint: change.fingerprint, until: now + Self.shortStay))
-        case (.allowForAnHour, .read(let needs, _, _)):
+        case (.allowForAnHour, .read(let needs, _, _, _)):
             reads += needs.map { ReadGrant(client: client, need: DataNeed($0.kind, .any), until: now + Self.longStay) }
         case (.allowForAnHour, .change):
             changes.append(ChangeGrant(client: client, fingerprint: nil, until: now + Self.longStay))
@@ -117,7 +117,7 @@ struct ApprovalBook {
         var permission = permissions.first { $0.client == client } ?? AIPermission(client: client, name: name)
         permission.name = name
         switch request {
-        case .read(let needs, _, _):
+        case .read(let needs, _, _, _):
             let kinds = Set(permission.kinds).union(needs.map(\.kind.rawValue))
             permission.kinds = DataKind.allCases.map(\.rawValue).filter(kinds.contains)
         case .change:
@@ -131,7 +131,7 @@ struct ApprovalBook {
 extension AccessRequest {
     func asksForAll(of other: AccessRequest) -> Bool {
         switch (self, other) {
-        case (.read(let needs, _, _), .read(let others, _, _)):
+        case (.read(let needs, _, _, _), .read(let others, _, _, _)):
             return others.allSatisfy { other in needs.contains { $0.covers(other) } }
         case (.change(let change), .change(let other)):
             return change.fingerprint == other.fingerprint

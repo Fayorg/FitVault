@@ -3,7 +3,7 @@ import GarminFIT
 import GarminPersonalAPI
 
 public struct ActivityFITOptions: Sendable {
-    public enum Section: String, CaseIterable, Sendable {
+    public enum Section: String, Codable, CaseIterable, Sendable {
         case summary, laps, sets, splits, lengths, zones, events, devices, workout, dive, records
     }
 

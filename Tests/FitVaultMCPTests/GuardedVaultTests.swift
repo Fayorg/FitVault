@@ -11,12 +11,14 @@ import Testing
 private final class GuardedHarness {
     let vault: Vault
     let desk: ApprovalDesk
+    let patience: Duration
     private(set) var listener: AppListener?
     let client = ClientInfo(name: "claude-code")
 
     init(asking: Bool = true, patience: Duration = .seconds(20), folder: String = "fv-ask-\(UUID().uuidString.prefix(8))") throws {
         vault = Vault(paths: Paths(root: FileManager.default.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)))
         desk = ApprovalDesk(patience: patience)
+        self.patience = patience
         try vault.save(Settings(askBeforeAI: asking))
         let database = try vault.openDatabase()
         try database.writer.write { db in
@@ -28,13 +30,13 @@ private final class GuardedHarness {
     }
 
     func listen() throws {
-        let guarded = GuardedVault(desk: desk, vault: vault)
+        let guarded = GuardedVault(desk: desk, vault: vault, patience: patience)
         listener = try AppListener(at: vault.paths.aiSocket) { request, pid in
             await guarded.handle(request, from: Caller(client: request.client, pid: pid))
         }
     }
 
-    func runner(launchTimeout: Duration = .seconds(5), launch: ToolRunner.Launcher? = nil) -> ToolRunner {
+    func runner(launchTimeout: Duration = .seconds(5), launch: AppClient.Launcher? = nil) -> ToolRunner {
         ToolRunner(vault: vault, launchTimeout: launchTimeout, launch: launch)
     }
 

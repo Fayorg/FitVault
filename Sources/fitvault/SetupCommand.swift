@@ -66,6 +66,7 @@ struct SetupCommand: AsyncParsableCommand {
     var history: String?
 
     func run() async throws {
+        let vault = try options.readableVault(inApp: "Settings > Data")
         let selection: HistorySelection
         if let history {
             guard let parsed = HistorySelection(argument: history) else {
@@ -78,7 +79,7 @@ struct SetupCommand: AsyncParsableCommand {
             }
             selection = try HistorySelection.ask()
         }
-        let settings = try await options.vault.applyHistory(selection.choice, customStart: selection.customStart)
+        let settings = try await vault.applyHistory(selection.choice, customStart: selection.customStart)
         if selection.choice == .everything {
             print("History: \(selection.choice.title). FitVault finds where your data starts.")
         } else {

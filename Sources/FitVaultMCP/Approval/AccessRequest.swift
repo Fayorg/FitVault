@@ -74,7 +74,7 @@ public struct DataChange: Sendable, Hashable {
 }
 
 public enum AccessRequest: Sendable, Hashable {
-    case read([DataNeed], subject: String? = nil, query: String? = nil)
+    case read([DataNeed], subject: String? = nil, query: String? = nil, savedAs: String? = nil)
     case change(DataChange)
 
     public var isChange: Bool {
@@ -85,7 +85,7 @@ public enum AccessRequest: Sendable, Hashable {
     }
 
     public var query: String? {
-        if case .read(_, _, let query) = self {
+        if case .read(_, _, let query, _) = self {
             return query
         }
         return nil
@@ -150,9 +150,13 @@ public struct AccessText: Sendable {
         switch request {
         case .change(let change):
             return change.title
-        case .read(let needs, let subject, _):
+        case .read(let needs, let subject, _, let format):
             guard needs.count == 1, let need = needs.first else {
                 return "see some of your data"
+            }
+            if let format {
+                let when = need.period == .any ? "" : period(need).map { " from \($0)" } ?? ""
+                return "save \(need.kind.noun)\(when) as \(format)"
             }
             if let subject {
                 return "see \(subject)"
@@ -169,7 +173,10 @@ public struct AccessText: Sendable {
         switch request {
         case .change(let change):
             return change.lines.map { Line(text: $0, detail: nil) }
-        case .read(let needs, _, _):
+        case .read(let needs, _, _, let format):
+            if format != nil {
+                return [Line(text: "The file isn't encrypted. Every app on this Mac can read it.", detail: nil)]
+            }
             guard needs.count > 1 else {
                 return []
             }

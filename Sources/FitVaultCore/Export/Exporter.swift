@@ -78,14 +78,18 @@ public struct Exporter: Sendable {
         CalendarDate(clock(), in: timeZone)
     }
 
-    public func defaultDestination(for format: ExportFormat, from: CalendarDate?, to: CalendarDate?) -> URL {
+    public static func fileName(for format: ExportFormat, from: CalendarDate?, to: CalendarDate?, today: CalendarDate = .today()) -> String {
         var name = "fitvault-\(format.rawValue)"
         if format.supportsDateRange, from != nil || to != nil {
             name += "-\(from?.description ?? "start")_\((to ?? today).description)"
         } else {
             name += "-\(today)"
         }
-        return paths.exports.appendingPathComponent(name).appendingPathExtension(format.fileExtension)
+        return "\(name).\(format.fileExtension)"
+    }
+
+    public func defaultDestination(for format: ExportFormat, from: CalendarDate?, to: CalendarDate?) -> URL {
+        paths.exports.appendingPathComponent(Self.fileName(for: format, from: from, to: to, today: today))
     }
 
     public func export(_ format: ExportFormat, from: CalendarDate? = nil, to: CalendarDate? = nil, destination: URL? = nil, overwrite: Bool = true) async throws -> ExportResult {

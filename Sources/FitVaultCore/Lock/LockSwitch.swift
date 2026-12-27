@@ -214,6 +214,10 @@ public struct LockSwitch: Sendable {
         }
     }
 
+    public static func isPending(_ paths: Paths) -> Bool {
+        FileManager.default.fileExists(atPath: paths.lockSwitch.appendingPathComponent(marker).path)
+    }
+
     @discardableResult
     public static func finishPending(_ paths: Paths) throws -> Bool {
         let manager = FileManager.default
@@ -291,7 +295,7 @@ public struct LockSwitch: Sendable {
 
     private func returnSecrets(_ key: VaultKey) async throws {
         for (account, value) in try VaultSecretStore.load(paths.sealedSecrets, key: key) where account != LockedTokenStore.account && account != KeychainConnectWebSessionStore.account {
-            let label = account == Keychain.apiKeyAccount ? "FitVault Garmin Personal API key" : "FitVault backups"
+            let label = account == Keychain.apiKeyAccount ? Keychain.apiKeyLabel : "FitVault backups"
             try vault.keychain.write(value, account: account, label: label)
             guard try vault.keychain.read(account) == value else {
                 throw VaultLockError.notTheSame("a password couldn't be saved in the Keychain")

@@ -1,9 +1,12 @@
 import ArgumentParser
 import FitVaultCore
+import FitVaultMCP
 import Foundation
 import GarminPersonalAPI
 
 struct ConnectCommand: AsyncParsableCommand {
+    static let inApp = "Settings > Account"
+
     static let configuration = CommandConfiguration(
         commandName: "connect",
         abstract: "Manage the optional Garmin Connect web sign-in (unofficial).",
@@ -30,7 +33,7 @@ struct ConnectCommand: AsyncParsableCommand {
         func run() async throws {
             print(ConnectText.disclaimer)
             let noBrowser = noBrowser
-            let account = ConnectWebAccount(vault: options.vault)
+            let account = ConnectWebAccount(vault: try options.readableVault(inApp: ConnectCommand.inApp))
             let result = try await account.signIn(timeout: TimeInterval(timeout)) { url in
                 if noBrowser {
                     print("Open this address in your browser to sign in:")
@@ -59,7 +62,7 @@ struct ConnectCommand: AsyncParsableCommand {
         var showAccount = false
 
         func run() async throws {
-            let vault = options.vault
+            let vault = try options.readableVault(inApp: ConnectCommand.inApp)
             let settings = try vault.loadSettings()
             let account = ConnectWebAccount(vault: vault)
             let state = await account.state(settings: settings)
@@ -87,7 +90,7 @@ struct ConnectCommand: AsyncParsableCommand {
             guard state == "on" || state == "off" else {
                 throw ValidationError("Use 'on' or 'off'.")
             }
-            let vault = options.vault
+            let vault = try options.readableVault(inApp: ConnectCommand.inApp)
             try ConnectWebAccount(vault: vault).setRestoreArchived(state == "on")
             for line in ConnectText.paceLines(state: nil, settings: try vault.loadSettings(), progress: nil) {
                 print(line)
@@ -113,7 +116,7 @@ struct ConnectCommand: AsyncParsableCommand {
             } else {
                 day = .today()
             }
-            let result = try await ConnectWebAccount(vault: options.vault).test(day: day)
+            let result = try await ConnectWebAccount(vault: options.readableVault(inApp: ConnectCommand.inApp)).test(day: day)
             var line = "\(day): \(result.buckets) buckets, \(result.steps) steps"
             if let total = result.dailySummarySteps {
                 line += " (daily summary: \(total))"
@@ -140,13 +143,13 @@ struct ConnectCommand: AsyncParsableCommand {
         @OptionGroup var options: VaultOptions
 
         func run() async throws {
-            try await ConnectWebAccount(vault: options.vault).signOut()
+            try await ConnectWebAccount(vault: options.readableVault(inApp: ConnectCommand.inApp)).signOut()
             print("Signed out of Garmin Connect web and turned it off. Synced 15-minute steps and sleep stages stay in the vault.")
         }
     }
 }
 
-enum ConnectText {
+extension ConnectText {
     static let disclaimer = """
     Garmin Connect web is unofficial: it uses the same interface as Garmin's own apps, which Garmin \
     can change or block. FitVault uses it only for data the Personal API lacks. You sign in on Garmin's \
@@ -159,110 +162,5 @@ enum ConnectText {
         process.arguments = [url.absoluteString]
         try process.run()
         process.waitUntilExit()
-    }
-
-    static func date(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
-    }
-
-    static func summary(_ state: ConnectWebState) -> String {
-        guard state.enabled else {
-            return state.hasSession ? "off (signed in)" : "off"
-        }
-        switch state.session {
-        case .signedIn:
-            return "on, signed in"
-        case .signedOut:
-            return "on, not signed in (run 'fitvault connect login')"
-        case .signInRequired:
-            return "on, sign-in needed (run 'fitvault connect login')"
-        case .coolingDown(let until):
-            return "on, paused until \(date(until)) because Garmin asked FitVault to slow down"
-        case .unreadable(let message):
-            return "on, session unreadable: \(message)"
-        }
-    }
-
-    static func paceLines(state: ConnectWebState?, settings: Settings, progress: RestoreProgress?, now: Date = Date()) -> [String] {
-        let pace = ConnectWebPace(state: state, progress: progress, settings: settings, now: now)
-        var lines = ["Request pace: \(requestPace(pace.requestInterval))"]
-        guard settings.connectWebRestoreArchived else {
-            lines.append("Restoring archived days: off ('fitvault connect restore on' to turn it on)")
-            return lines
-        }
-        guard let restore = pace.restore else {
-            lines.append("Restoring archived days: on, \(settings.connectWebRestoresPerDay) a day")
-            return lines
-        }
-        var line = "Archived days: \(restore.restored) restored, \(restore.waiting) waiting, \(restore.remaining) to go"
-        if restore.unavailable > 0 {
-            line += ", \(restore.unavailable) not available"
-        }
-        if let finish = pace.restoreFinish {
-            line += " (done around \(day(finish)))"
-        }
-        lines.append(line)
-        var quota = "Restores in the last 24 hours: \(pace.restoresUsed) of \(pace.restoresPerDay)"
-        if let refused = pace.throttle(.restoresRefused) {
-            quota += ". Garmin's daily limit was reached; requests resume after \(date(refused.until))"
-        } else if let used = pace.throttle(.restoreQuotaUsed) {
-            quota += ", next after \(date(used.until))"
-        }
-        lines.append(quota)
-        return lines
-    }
-
-    static func requestPace(_ interval: TimeInterval) -> String {
-        interval == 1 ? "1 request per second" : "1 request every \(interval.formatted(.number.precision(.fractionLength(0...1)))) seconds"
-    }
-
-    static func day(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter.string(from: date)
-    }
-
-    static func restoreSummary(_ summary: RestoreSummary) -> String? {
-        guard !summary.isEmpty else {
-            return nil
-        }
-        var parts: [String] = []
-        if summary.restored > 0 {
-            parts.append("\(summary.restored) restored")
-        }
-        if summary.requested > 0 {
-            parts.append("\(summary.requested) requested")
-        }
-        if summary.unavailable > 0 {
-            parts.append("\(summary.unavailable) not available")
-        }
-        if summary.limitReached {
-            parts.append("Garmin's daily limit reached")
-        }
-        if let problem = summary.problem {
-            parts.append(problem)
-        }
-        return "Archived days: " + parts.joined(separator: ", ")
-    }
-
-    static func lines(_ state: ConnectWebState, showAccount: Bool) -> [String] {
-        var lines = ["Garmin Connect web (unofficial): \(summary(state))"]
-        if let signedInAt = state.signedInAt {
-            lines.append("Signed in: \(date(signedInAt))")
-        }
-        if let access = state.accessTokenExpiresAt, state.hasSession {
-            lines.append("Access token valid until: \(date(access)) (renewed automatically)")
-        }
-        if let refresh = state.refreshTokenExpiresAt, state.hasSession {
-            lines.append("Sign-in valid until: \(date(refresh)) (extended each time the access token renews)")
-        }
-        if showAccount, let name = state.displayName {
-            lines.append("Account: \(name)")
-        }
-        return lines
     }
 }

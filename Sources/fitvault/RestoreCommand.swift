@@ -1,5 +1,6 @@
 import ArgumentParser
 import FitVaultCore
+import FitVaultMCP
 import Foundation
 
 struct RestoreCommand: AsyncParsableCommand {
@@ -35,14 +36,14 @@ struct RestoreCommand: AsyncParsableCommand {
     var yes = false
 
     func run() async throws {
-        let vault = options.vault
+        let vault = try options.readableVault(inApp: "Settings > Backups")
         let manager = RestoreManager(vault: vault)
         let database = try? vault.openDatabase()
         if undo {
             guard let info = manager.undoInfo() else {
                 throw BackupError.nothingToUndo
             }
-            guard yes || Console.confirm("Undo the restore of \(BackupText.date(info.restoredAt))?") else {
+            guard yes || Console.confirm("Undo the restore of \(CommandText.date(info.restoredAt))?") else {
                 throw ExitCode(1)
             }
             report(try await manager.undo(database: database, onEvent: progress))
@@ -95,7 +96,7 @@ struct RestoreCommand: AsyncParsableCommand {
     }
 
     func describe(_ preview: RestorePreview) {
-        print("Backup of \(BackupText.date(preview.date)), \(BackupText.encryption(preview.isEncrypted)). It is complete and readable.")
+        print("Backup of \(CommandText.date(preview.date)), \(CommandText.encryption(preview.isEncrypted)). It is complete and readable.")
         if let first = preview.firstDay, let last = preview.lastDay {
             print("  History: \(first) to \(last)")
         }

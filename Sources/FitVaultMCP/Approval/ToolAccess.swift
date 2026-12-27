@@ -26,7 +26,10 @@ extension VaultTools {
         case "list_activities":
             return try .read(needs([.activities], period(arguments, defaultDays: 30, maxDays: 36600)))
         case "activity_detail", "activity_fit":
-            return try await activityAccess(arguments)
+            guard let id = try arguments.int("id") else {
+                throw ToolError("'id' is required.")
+            }
+            return try await activityAccess(id)
         case "sleep":
             return try .read(needs([.sleep], period(arguments, defaultDays: 30, maxDays: 366)))
         case "sleep_stages":
@@ -122,10 +125,25 @@ extension VaultTools {
         })
     }
 
-    private func activityAccess(_ arguments: Arguments) async throws -> AccessRequest {
-        guard let id = try arguments.int("id") else {
-            throw ToolError("'id' is required.")
+    func access(to command: AppCommand) async throws -> AccessRequest? {
+        switch command {
+        case .status, .sync, .backUp, .backups, .backupPlaces:
+            return nil
+        case .export(let export):
+            let kind: DataKind = export.format == .fit ? .activities : .everything
+            guard export.format.supportsDateRange, export.format != .summary, let from = export.from else {
+                return .read([DataNeed(kind, .any)], savedAs: export.format.shortTitle)
+            }
+            return .read([DataNeed(kind, .days(from, export.to ?? today))], savedAs: export.format.shortTitle)
+        case .fit(let fit):
+            if fit.includesLocation, !settings().shareLocationWithAI {
+                throw CommandError(CommandReply.location)
+            }
+            return try await activityAccess(fit.id)
         }
+    }
+
+    private func activityAccess(_ id: Int) async throws -> AccessRequest {
         let row = try await reader.read { db in
             try Row.fetchOne(db, sql: "SELECT date, name, type_key FROM activity WHERE id = ?", arguments: [id]).map { row in
                 (date: row["date"] as String?, name: row["name"] as String? ?? row["type_key"] as String?)
@@ -276,5 +294,18 @@ extension VaultTools {
 
     static func number(_ value: Double) -> String {
         value.rounded() == value ? String(Int(value)) : String((value * 10).rounded() / 10)
+    }
+}
+
+extension ExportFormat {
+    var shortTitle: String {
+        switch self {
+        case .csv: return "CSV files"
+        case .json: return "a JSON file"
+        case .raw: return "raw JSON files"
+        case .sqlite: return "a SQLite file"
+        case .fit: return "FIT files"
+        case .summary: return "a summary"
+        }
     }
 }

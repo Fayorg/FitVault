@@ -66,7 +66,7 @@ public final class ApprovalDesk {
         book.forget()
     }
 
-    public func ask(_ request: AccessRequest, from caller: Caller) async -> Answer {
+    public func ask(_ request: AccessRequest, from caller: Caller, patience: Duration? = nil) async -> Answer {
         switch book.standing(of: request, client: caller.id, now: now()) {
         case .allowed:
             book.use(request, client: caller.id)
@@ -78,7 +78,7 @@ public final class ApprovalDesk {
         }
         let id = open(request, caller)
         let waiter = UUID()
-        let patience = patience
+        let patience = patience ?? self.patience
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: patience)
             guard !Task.isCancelled else {

@@ -3,6 +3,8 @@ import Foundation
 import MCP
 
 public struct ClientInfo: Codable, Sendable, Hashable {
+    public static let commandLine = ClientInfo(name: "fitvault-cli")
+
     public let name: String
     public let title: String?
 
@@ -18,6 +20,7 @@ public struct ClientInfo: Codable, Sendable, Hashable {
         "gemini-cli-mcp-client": "Gemini CLI",
         "cursor-vscode": "Cursor",
         "Visual Studio Code": "VS Code",
+        "fitvault-cli": "The fitvault command",
     ]
 
     var displayName: String {

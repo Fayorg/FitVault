@@ -1,22 +1,11 @@
 import ArgumentParser
 import FitVaultCore
+import FitVaultMCP
 import Foundation
 
-enum BackupText {
-    static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-
-    static func date(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .shortened)
-    }
-
-    static func encryption(_ encrypted: Bool) -> String {
-        encrypted ? "encrypted" : "not encrypted"
-    }
-}
-
 struct BackupCommand: AsyncParsableCommand {
+    static let inApp = "Settings > Backups"
+
     static let configuration = CommandConfiguration(
         commandName: "backup",
         abstract: "Back up the vault to one or more places, encrypted if you want.",
@@ -33,27 +22,7 @@ struct BackupCommand: AsyncParsableCommand {
         var to: [String] = []
 
         func run() async throws {
-            let vault = options.vault
-            let places = BackupPlaces(vault: vault)
-            let chosen = try to.map { try places.find($0).id }
-            let runner = BackupRunner(vault: vault, database: try vault.openDatabase())
-            let report = try await runner.run(chosen.isEmpty ? nil : chosen)
-            for outcome in report.outcomes {
-                print("\(outcome.place.name): \(outcome.name) (\(BackupText.size(outcome.bytes))), activity files copied: \(outcome.uploadedFiles), old backups removed: \(outcome.removed)")
-                if outcome.checked {
-                    print("  Checked: downloaded and opened again without problems.")
-                }
-                if outcome.heldBack {
-                    print("  This backup holds far less data than the one before. Older backups are kept until you run 'fitvault backup test --accept-smaller'.")
-                }
-            }
-            let names = Dictionary(uniqueKeysWithValues: try vault.loadSettings().backupPlaces.map { ($0.id, $0.name) })
-            for (id, problem) in report.problems.sorted(by: { $0.key < $1.key }) {
-                Console.error("\(names[id] ?? id): \(problem.message)")
-            }
-            if !report.problems.isEmpty {
-                throw ExitCode(1)
-            }
+            try await options.run(.backUp(places: to))
         }
     }
 
@@ -66,16 +35,7 @@ struct BackupCommand: AsyncParsableCommand {
         var from: String = BackupPlace.thisMacID
 
         func run() async throws {
-            let places = BackupPlaces(vault: options.vault)
-            let place = try places.find(from)
-            let backups = try await places.backups(in: place)
-            if backups.isEmpty {
-                print("No backups in \(place.name) yet.")
-            }
-            for backup in backups {
-                let source = backup.mac.map { "  from \($0)" } ?? ""
-                print("\(BackupText.date(backup.date))  \(BackupText.size(backup.bytes))  \(BackupText.encryption(backup.isEncrypted))  \(backup.name)\(source)")
-            }
+            try await options.run(.backups(place: from))
         }
     }
 
@@ -85,17 +45,7 @@ struct BackupCommand: AsyncParsableCommand {
         @OptionGroup var options: VaultOptions
 
         func run() async throws {
-            let vault = options.vault
-            let state = BackupState.load(vault.paths)
-            for place in try vault.loadSettings().backupPlaces {
-                let current = state[place.id]
-                let last = current.lastSuccessAt.map { "last backup \(BackupText.date($0))" } ?? "no backup yet"
-                let kind = place.kind == .thisMac ? "" : "\(place.kind.title), "
-                print("\(place.name) (\(place.id)): \(kind)\(place.schedule.title.lowercased()), \(BackupText.encryption(place.encrypted)), \(last)")
-                if let problem = current.problem {
-                    print("  \(problem.message)")
-                }
-            }
+            try await options.run(.backupPlaces)
         }
     }
 
@@ -164,7 +114,7 @@ struct BackupCommand: AsyncParsableCommand {
         var noEncryption = false
 
         func run() async throws {
-            let vault = options.vault
+            let vault = try options.readableVault(inApp: BackupCommand.inApp)
             guard let schedule = BackupSchedule(rawValue: schedule) else {
                 throw ValidationError("Use daily, weekly or manual for --schedule.")
             }
@@ -235,7 +185,7 @@ struct BackupCommand: AsyncParsableCommand {
         var place: String
 
         func run() async throws {
-            let places = BackupPlaces(vault: options.vault)
+            let places = try BackupPlaces(vault: options.readableVault(inApp: BackupCommand.inApp))
             let found = try places.find(place)
             guard found.kind != .thisMac else {
                 throw ValidationError("This Mac always keeps backups.")
@@ -260,7 +210,7 @@ struct BackupCommand: AsyncParsableCommand {
         var acceptSmaller = false
 
         func run() async throws {
-            let vault = options.vault
+            let vault = try options.readableVault(inApp: BackupCommand.inApp)
             let places = BackupPlaces(vault: vault)
             if acceptSmaller {
                 try places.acceptSmallerVault()
@@ -300,7 +250,7 @@ struct BackupCommand: AsyncParsableCommand {
         var noEncryption = false
 
         func run() async throws {
-            let vault = options.vault
+            let vault = try options.readableVault(inApp: BackupCommand.inApp)
             if !noEncryption, try vault.loadSettings().backupEncryption == nil {
                 throw ValidationError("Turn on encryption first with 'fitvault backup encryption on', or add --no-encryption.")
             }
@@ -309,7 +259,7 @@ struct BackupCommand: AsyncParsableCommand {
                 url.appendPathExtension("fitvault")
             }
             try await BackupRunner(vault: vault, database: try vault.openDatabase()).saveCopy(to: url, encrypted: !noEncryption)
-            print("Saved \(url.path) (\(BackupText.encryption(!noEncryption))).")
+            print("Saved \(url.path) (\(CommandText.encryption(!noEncryption))).")
         }
     }
 
@@ -322,7 +272,7 @@ struct BackupCommand: AsyncParsableCommand {
         var path: String?
 
         func run() async throws {
-            let vault = options.vault
+            let vault = try options.readableVault(inApp: BackupCommand.inApp)
             if let path {
                 if path == "default" {
                     try BackupPlaces(vault: vault).remove(BackupPlace.folderID)
@@ -372,14 +322,14 @@ struct BackupCommand: AsyncParsableCommand {
             @OptionGroup var options: VaultOptions
 
             func run() async throws {
-                let settings = try options.vault.loadSettings()
+                let settings = try options.readableVault(inApp: BackupCommand.inApp).loadSettings()
                 guard settings.backupEncryption != nil else {
                     print("Encryption isn't set up. Run 'fitvault backup encryption on'.")
                     return
                 }
                 print("Encryption is set up.")
                 for place in settings.backupPlaces {
-                    print("\(place.name): \(BackupText.encryption(place.encrypted))")
+                    print("\(place.name): \(CommandText.encryption(place.encrypted))")
                 }
             }
         }
@@ -393,7 +343,7 @@ struct BackupCommand: AsyncParsableCommand {
             var newWords = false
 
             func run() async throws {
-                let vault = options.vault
+                let vault = try options.readableVault(inApp: BackupCommand.inApp)
                 if try vault.loadSettings().backupEncryption != nil, !newWords {
                     throw ValidationError("Encryption is already set up. Use change-passphrase, or --new-words to start over.")
                 }
@@ -423,7 +373,7 @@ struct BackupCommand: AsyncParsableCommand {
             @OptionGroup var options: VaultOptions
 
             func run() async throws {
-                let encryption = BackupEncryption(vault: options.vault)
+                let encryption = try BackupEncryption(vault: options.readableVault(inApp: BackupCommand.inApp))
                 _ = try encryption.currentKey()
                 try encryption.changePassphrase(Encryption.newPassphrase())
                 print("Passphrase changed. It opens older backups in a place too, once the next backup there is done. Someone who has an old backup file and knows the old passphrase can still open that file.")
@@ -446,7 +396,7 @@ struct BackupCommand: AsyncParsableCommand {
                     print(try BackupKey(words: RecoveryWords.split(text)).vaultKeyHex)
                     return
                 }
-                let key = try BackupEncryption(vault: options.vault).currentKey()
+                let key = try BackupEncryption(vault: options.readableVault(inApp: BackupCommand.inApp)).currentKey()
                 guard Console.isInteractive else {
                     throw ValidationError("Run this in a terminal to see the words.")
                 }

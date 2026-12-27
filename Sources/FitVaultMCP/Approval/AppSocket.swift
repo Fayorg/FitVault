@@ -8,12 +8,14 @@ public struct AppRequest: Codable, Sendable {
     public var tool: String?
     public var arguments: [String: Value]?
     public var resource: String?
+    public var command: AppCommand?
 
-    public init(client: ClientInfo, tool: String? = nil, arguments: [String: Value]? = nil, resource: String? = nil) {
+    public init(client: ClientInfo, tool: String? = nil, arguments: [String: Value]? = nil, resource: String? = nil, command: AppCommand? = nil) {
         self.client = client
         self.tool = tool
         self.arguments = arguments
         self.resource = resource
+        self.command = command
     }
 }
 
@@ -38,6 +40,7 @@ final class SocketConnection: @unchecked Sendable {
 
     private let descriptor: Int32
     private let lock = NSLock()
+    private let writing = NSLock()
     private var isOpen = true
     private var buffer = Data()
 
@@ -127,7 +130,9 @@ final class SocketConnection: @unchecked Sendable {
     }
 
     func writeLine(_ line: Data) -> Bool {
-        (line + [10]).withUnsafeBytes { bytes in
+        writing.lock()
+        defer { writing.unlock() }
+        return (line + [10]).withUnsafeBytes { bytes in
             var sent = 0
             while sent < bytes.count {
                 let count = write(descriptor, bytes.baseAddress! + sent, bytes.count - sent)
@@ -153,17 +158,61 @@ final class SocketConnection: @unchecked Sendable {
 }
 
 public enum AppClient {
-    public static func send(_ request: AppRequest, to socket: URL) async throws -> ToolAnswer {
-        let connection = try SocketConnection.connect(to: socket)
+    public typealias Launcher = @Sendable () throws -> Void
+
+    public static func send(_ request: AppRequest, to socket: URL, launch: Launcher? = nil, timeout: Duration = .seconds(20)) async throws -> ToolAnswer {
+        try await exchange(request, over: connect(to: socket, launch: launch, timeout: timeout)) { connection in
+            guard let reply = connection.readLine() else {
+                throw AppSocketError.disconnected
+            }
+            return try JSONDecoder().decode(ToolAnswer.self, from: reply)
+        }
+    }
+
+    public static func run(_ request: AppRequest, on socket: URL, launch: Launcher? = nil, timeout: Duration = .seconds(20), print: @escaping VaultCommands.Printer) async throws -> Int32 {
+        try await exchange(request, over: connect(to: socket, launch: launch, timeout: timeout)) { connection in
+            while let line = connection.readLine() {
+                let output = try JSONDecoder().decode(CommandOutput.self, from: line)
+                if case .finished(let code) = output {
+                    return code
+                }
+                print(output)
+            }
+            throw AppSocketError.disconnected
+        }
+    }
+
+    private static func connect(to socket: URL, launch: Launcher?, timeout: Duration) async throws -> SocketConnection {
+        do {
+            return try SocketConnection.connect(to: socket)
+        } catch AppSocketError.notListening {
+            guard let launch, (try? launch()) != nil else {
+                throw AppSocketError.notListening
+            }
+        }
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(250))
+            do {
+                return try SocketConnection.connect(to: socket)
+            } catch AppSocketError.notListening {
+                continue
+            }
+        }
+        throw AppSocketError.notListening
+    }
+
+    private static func exchange<Reply: Sendable>(_ request: AppRequest, over connection: SocketConnection, _ read: @escaping @Sendable (SocketConnection) throws -> Reply) async throws -> Reply {
         let line = try JSONEncoder().encode(request)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 Thread.detachNewThread {
-                    guard connection.writeLine(line), let reply = connection.readLine() else {
-                        continuation.resume(throwing: AppSocketError.disconnected)
-                        return
-                    }
-                    continuation.resume(with: Result { try JSONDecoder().decode(ToolAnswer.self, from: reply) })
+                    continuation.resume(with: Result {
+                        guard connection.writeLine(line) else {
+                            throw AppSocketError.disconnected
+                        }
+                        return try read(connection)
+                    })
                 }
             }
         } onCancel: {
@@ -174,10 +223,11 @@ public enum AppClient {
 
 public final class AppListener: @unchecked Sendable {
     public typealias Handler = @Sendable (AppRequest, pid_t?) async -> ToolAnswer
+    public typealias CommandHandler = @Sendable (AppCommand, AppRequest, pid_t?, @escaping VaultCommands.Printer) async -> Int32
 
     private let source: any DispatchSourceRead
 
-    public init(at url: URL, handler: @escaping Handler) throws {
+    public init(at url: URL, commands: CommandHandler? = nil, handler: @escaping Handler) throws {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else {
             throw AppSocketError.failed(errno)
@@ -205,7 +255,7 @@ public final class AppListener: @unchecked Sendable {
                 _ = fcntl(peer, F_SETFL, 0)
                 let connection = SocketConnection(peer)
                 Thread.detachNewThread {
-                    Self.serve(connection, handler)
+                    Self.serve(connection, commands, handler)
                 }
             }
         }
@@ -219,25 +269,34 @@ public final class AppListener: @unchecked Sendable {
         source.cancel()
     }
 
-    private static func serve(_ connection: SocketConnection, _ handler: @escaping Handler) {
+    private static func serve(_ connection: SocketConnection, _ commands: CommandHandler?, _ handler: @escaping Handler) {
         guard connection.isSameUser, let line = connection.readLine() else {
             return
         }
         guard let request = try? JSONDecoder().decode(AppRequest.self, from: line) else {
-            if let reply = try? JSONEncoder().encode(ToolAnswer.failure("FitVault didn't understand the request. Restart the AI app and try again.")) {
-                _ = connection.writeLine(reply)
-            }
+            reply(ToolAnswer.failure("FitVault didn't understand the request. Restart the AI app and try again."), on: connection)
             return
         }
         let peer = connection.peer
         let work = Task {
-            let answer = await handler(request, peer)
-            if !Task.isCancelled, let reply = try? JSONEncoder().encode(answer) {
-                _ = connection.writeLine(reply)
+            if let command = request.command, let commands {
+                let code = await commands(command, request, peer) { reply($0, on: connection) }
+                reply(CommandOutput.finished(code), on: connection)
+            } else {
+                let answer = await handler(request, peer)
+                if !Task.isCancelled {
+                    reply(answer, on: connection)
+                }
             }
             connection.hangUp()
         }
         connection.waitUntilClosed()
         work.cancel()
+    }
+
+    private static func reply(_ value: some Encodable, on connection: SocketConnection) {
+        if let line = try? JSONEncoder().encode(value) {
+            _ = connection.writeLine(line)
+        }
     }
 }

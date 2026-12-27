@@ -56,6 +56,17 @@ public struct Vault: Sendable {
         APIKeyResolver(explicitFile: explicitFile, secrets: secrets, isLocked: lock.isOn)
     }
 
+    public func apiKey() throws -> String? {
+        try secrets.read(Keychain.apiKeyAccount)
+    }
+
+    public func saveAPIKey(_ key: String?) throws {
+        guard let key else {
+            return try secrets.delete(Keychain.apiKeyAccount)
+        }
+        try secrets.write(key, account: Keychain.apiKeyAccount, label: Keychain.apiKeyLabel)
+    }
+
     public func loadSettings() throws -> Settings {
         guard let key = try lock.key() else {
             return try Settings.load(from: paths.settings)

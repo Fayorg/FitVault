@@ -61,7 +61,7 @@ public struct ApprovalQuestion: Sendable, Identifiable, Equatable {
 
     private var needs: [DataNeed] {
         let all = approvals.flatMap { approval -> [DataNeed] in
-            if case .read(let needs, _, _) = approval.request {
+            if case .read(let needs, _, _, _) = approval.request {
                 return needs
             }
             return []

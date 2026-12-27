@@ -104,6 +104,8 @@ let package = Package(
             dependencies: [
                 "FitVaultMCP",
                 "FitVaultCore",
+                "BackupStores",
+                "GarminConnectWeb",
                 .product(name: "GarminPersonalAPI", package: "swift-garmin-personal-api"),
                 .product(name: "GarminFIT", package: "swift-garmin-personal-api"),
                 .product(name: "GRDB", package: "GRDB.swift"),

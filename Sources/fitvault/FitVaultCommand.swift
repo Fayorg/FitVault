@@ -1,5 +1,6 @@
 import ArgumentParser
 import FitVaultCore
+import FitVaultMCP
 import Foundation
 import GarminPersonalAPI
 
@@ -29,6 +30,71 @@ struct VaultOptions: ParsableArguments {
 
     var keyResolver: APIKeyResolver {
         vault.keyResolver(explicitFile: keyFile.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
+    }
+
+    var isLocked: Bool {
+        let vault = vault
+        return vault.lock.isOn || LockSwitch.isPending(vault.paths)
+    }
+
+    func readableVault(inApp place: String) throws -> Vault {
+        guard !isLocked else {
+            throw CommandError("Your vault is locked, so this works only in the FitVault app: \(place).")
+        }
+        return vault
+    }
+
+    @discardableResult
+    func run(_ command: AppCommand, quiet: Bool = false) async throws -> SavedExport? {
+        let vault = vault
+        let saved = LastExport()
+        let show: VaultCommands.Printer = { output in
+            switch output {
+            case .line(let text): print(text)
+            case .progress(let text): if !quiet { Console.error(text) }
+            case .problem(let text): Console.error(text)
+            case .exported(let url, let bytes, let items): saved.value = SavedExport(url: url, bytes: bytes, items: items)
+            case .finished: break
+            }
+        }
+        let code = isLocked ? try await askApp(command, vault, show) : try await VaultCommands(vault: vault, keyResolver: keyResolver, print: show).run(command)
+        guard code == 0 else {
+            throw ExitCode(code)
+        }
+        return saved.value
+    }
+
+    private func askApp(_ command: AppCommand, _ vault: Vault, _ show: @escaping VaultCommands.Printer) async throws -> Int32 {
+        guard keyFile == nil else {
+            throw CommandError("--key-file can't be used while your vault is locked.")
+        }
+        let app = FitVaultApp.bundle(containing: Bundle.main.executableURL)
+        do {
+            return try await AppClient.run(
+                AppRequest(client: .commandLine, command: command),
+                on: vault.paths.aiSocket,
+                launch: FitVaultApp.launcher(for: app, paths: vault.paths),
+                print: show
+            )
+        } catch AppSocketError.notListening {
+            throw CommandError("Your vault is locked and only the FitVault app can open it. Open FitVault, then run this again.")
+        }
+    }
+}
+
+struct SavedExport: Sendable {
+    let url: URL
+    let bytes: Int64
+    let items: Int
+}
+
+private final class LastExport: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: SavedExport?
+
+    var value: SavedExport? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 
