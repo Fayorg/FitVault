@@ -61,10 +61,13 @@ Chats that run in the cloud (claude.ai, chatgpt.com, the Gemini app, regular cha
 | Meal plan and grocery lists | `read_meal_plan` |
 | Notes | `read_notes` |
 | Profile and fitness level | `read_profile` |
+| Women's health | `run_sql` only |
 
 The activity list is only a preview: name, type, time, distance, calories, average heart rate and training load. Laps, heart rate curves and GPS positions are details, and FitVault asks for them for each activity.
 
-`read_days` puts several kinds next to each other, per day or per week, and asks for each of them. `run_sql` runs the app's own query, limited to a single `SELECT`. The question then says so, and you can look at the query.
+`read_days` puts several kinds next to each other, per day or per week, and asks for each of them.
+
+`run_sql` runs the app's own query, for what the other tools can't answer. The question says so, names the kinds of data and the days, and lets you look at the query. The query never runs on your vault: FitVault copies only those kinds and days into a temporary database in memory, runs it there, and throws the copy away. Without dates, a query sees the last 30 days. Garmin's original answers are there too, in one table for each kind.
 
 **Write** only to your own notes: meals, strength sets, goals, training plans, meal plans, grocery lists and notes. Your Garmin data is never changed.
 
