@@ -7,13 +7,11 @@ struct BackupSettings: View {
     enum Sheet: Identifiable {
         case add
         case edit(BackupPlace)
-        case security
 
         var id: String {
             switch self {
             case .add: return "add"
             case .edit(let place): return place.id
-            case .security: return "security"
             }
         }
     }
@@ -82,8 +80,6 @@ struct BackupSettings: View {
                 BackupPlaceSheet(original: place) { saved in
                     Task { await model.placeSaved(saved, previous: place) }
                 }
-            case .security:
-                SecuritySetupSheet()
             }
         }
         .alert("Encrypt the backups already in \(model.readableBackupsPlace?.name ?? "")?", isPresented: Binding(
@@ -198,15 +194,10 @@ struct BackupSettings: View {
         SettingsRow(title: isOn ? "Encryption is on" : "Encryption is off", detail: encryptionDetail) {
             IconTile(symbol: isOn ? "lock.fill" : "lock.open.fill", color: isOn ? .blue : .gray, size: 28)
         } control: {
-            if isOn {
-                Button("Security…") {
-                    pane = .security
-                }
-            } else {
-                Button("Set a password…") {
-                    sheet = .security
-                }
+            Button(isOn ? "Change in Security" : "Set up in Security") {
+                pane = .security
             }
+            .buttonStyle(.link)
         }
     }
 
