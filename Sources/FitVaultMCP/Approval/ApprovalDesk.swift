@@ -35,9 +35,28 @@ public final class ApprovalDesk {
         var waiters: [UUID: CheckedContinuation<Answer, Never>] = [:]
         var outlivesCalls = false
         var removal: Task<Void, Never>?
+
+        func answersOnlyThisCall(_ choice: ApprovalChoice, _ period: AnswerPeriod) -> Bool {
+            guard !waiters.isEmpty else {
+                return false
+            }
+            guard period != .everyTime else {
+                return true
+            }
+            return choice != .refuse && approval.request.isChange && (choice == .allow || approval.request.deletes)
+        }
     }
 
     public private(set) var pending: [PendingApproval] = []
+    public var period = AnswerPeriod.tenMinutes {
+        didSet {
+            guard period != oldValue else {
+                return
+            }
+            book.period = period
+            book.forget()
+        }
+    }
 
     @ObservationIgnored public var pendingChanged: (@MainActor () -> Void)?
     @ObservationIgnored public var permissionsChanged: (@MainActor ([AIPermission]) -> Void)?
@@ -67,14 +86,10 @@ public final class ApprovalDesk {
     }
 
     public func ask(_ request: AccessRequest, from caller: Caller, patience: Duration? = nil) async -> Answer {
-        switch book.standing(of: request, client: caller.id, now: now()) {
-        case .allowed:
+        let standing = book.standing(of: request, client: caller.id, now: now())
+        if standing != .unknown {
             book.use(request, client: caller.id)
-            return .allowed
-        case .refused:
-            return .refused
-        case .unknown:
-            break
+            return standing == .allowed ? .allowed : .refused
         }
         let id = open(request, caller)
         let waiter = UUID()
@@ -109,7 +124,7 @@ public final class ApprovalDesk {
             return
         }
         let before = book.permissions
-        for entry in answered where !(choice == .allow && entry.approval.request.isChange && !entry.waiters.isEmpty) {
+        for entry in answered where !entry.answersOnlyThisCall(choice, period) {
             book.record(choice, for: entry.approval.request, client: entry.approval.caller.id, name: entry.approval.caller.name, now: now())
         }
         finish(ids, with: choice == .refuse ? .refused : .allowed)

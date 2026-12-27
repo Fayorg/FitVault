@@ -570,7 +570,7 @@ struct ReportBuilder {
             return nil
         }
         let used = columns.filter { column in rows.contains { $0[column] != nil } }
-        notes.append("Sets are what the watch recorded. Edits made later in Garmin Connect show in activity_detail's exercise_sets.")
+        notes.append("Sets are what the watch recorded. Edits made later in Garmin Connect don't show here.")
         return .object([
             "columns": .array(used.map { .string($0) }),
             "rows": .array(rows.map { row in .array(used.map { row[$0] ?? .null }) }),

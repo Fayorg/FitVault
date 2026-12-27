@@ -5,26 +5,40 @@ import GRDB
 import MCP
 
 extension VaultTools {
+    static let coverage: [(name: String, table: String, sql: String)] = [
+        ("sleep", "sleep", "SELECT date FROM sleep"),
+        ("sleep_stages", "sleep_stage", "SELECT DISTINCT date FROM sleep_stage"),
+        ("heart_rate", "daily_summary", "SELECT date FROM daily_summary WHERE resting_hr IS NOT NULL UNION SELECT date FROM hrv"),
+        ("stress", "daily_summary", "SELECT date FROM daily_summary WHERE stress_avg IS NOT NULL OR body_battery_max IS NOT NULL"),
+        ("steps", "daily_summary", "SELECT date FROM daily_summary WHERE steps IS NOT NULL"),
+        ("steps_during_day", "steps_interval", "SELECT DISTINCT date FROM steps_interval"),
+        ("weight", "weight", "SELECT DISTINCT date FROM weight"),
+        ("activities", "activity", "SELECT DISTINCT date FROM activity WHERE date IS NOT NULL UNION SELECT date FROM strength_log"),
+        ("food", "meal_log", "SELECT date FROM meal_log UNION SELECT date FROM nutrition_daily"),
+        ("training_plan", "training_plan", "SELECT DISTINCT date FROM training_plan"),
+    ]
+
     func overview() async throws -> Value {
         let today = today
         let zone = timeZone.identifier
         return try await reader.read { db in
-            var coverage: [String: Value] = [:]
-            for table in ["daily_summary", "sleep", "sleep_stage", "hrv", "weight", "heart_rate_daily", "steps_interval", "vo2max", "activity", "meal_log", "strength_log", "training_plan"] {
-                guard try db.tableExists(table) else {
-                    continue
+            var data: [String: Value] = [:]
+            for entry in Self.coverage where try db.tableExists(entry.table) {
+                data[entry.name] = try Output.record(db, "SELECT COUNT(*) AS days, MIN(date) AS first, MAX(date) AS last FROM (\(entry.sql))")
+            }
+            let problems = try Row.fetchAll(db, sql: "SELECT dataset, last_error FROM sync_state WHERE last_error IS NOT NULL ORDER BY dataset").compactMap { row -> Value? in
+                guard let dataset = Dataset(rawValue: row["dataset"]), dataset != .womensHealth else {
+                    return nil
                 }
-                coverage[table] = try Output.record(db, "SELECT COUNT(*) AS rows, MIN(date) AS first, MAX(date) AS last FROM \(table)")
+                return ["data": .string(dataset.title), "error": Output.value(row["last_error"])]
             }
             return [
                 "today": .string(today.description),
                 "weekday": .string(Self.weekdayName(today)),
                 "time_zone": .string(zone),
-                "coverage": .object(coverage),
-                "sync": try Output.table(db, "SELECT dataset, newest_synced, data_floor AS data_from, backfill_done, last_success_at, last_error FROM sync_state ORDER BY dataset"),
-                "last_sync_run": try Output.record(db, "SELECT started_at, finished_at, mode, requests, records, errors, outcome FROM sync_run ORDER BY id DESC LIMIT 1"),
-                "profile": try Output.table(db, "SELECT key, value, source, updated_at FROM profile ORDER BY key"),
-                "active_goals": try Output.table(db, "SELECT id, kind, target, start_date, target_date, notes FROM goal WHERE active = 1 ORDER BY id"),
+                "data": .object(data),
+                "last_sync": try Output.record(db, "SELECT started_at, finished_at, outcome FROM sync_run ORDER BY id DESC LIMIT 1"),
+                "sync_problems": .array(problems),
                 "units": "Weights in kg, energy in kcal, distances in meters, durations in seconds unless the column name says _h or _min. Dates are local days.",
             ]
         }
@@ -38,24 +52,138 @@ extension VaultTools {
         return formatter.string(from: date.startOfDay(in: TimeZone(identifier: "UTC")!))
     }
 
-    func dailyMetrics(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 14, maxDays: 366)
+    func readSleep(_ arguments: Arguments) async throws -> Value {
+        let range = try await sleepRange(arguments)
+        let withStages = arguments.bool("stages") ?? false
+        let settings = settings()
+        let today = today
         return try await reader.read { db in
-            try Output.table(db, VaultQueries.dailyMetrics, [range.from, range.to])
+            let hasStages = try db.tableExists("sleep_stage")
+            let flag = hasStages ? "EXISTS(SELECT 1 FROM sleep_stage t WHERE t.date = sleep.date)" : "0"
+            var result: [String: Value] = [
+                "nights": try Output.table(db, """
+                    SELECT date, start_local, end_local, ROUND(duration_s / 3600.0, 2) AS sleep_h, ROUND(deep_s / 3600.0, 2) AS deep_h,
+                        ROUND(light_s / 3600.0, 2) AS light_h, ROUND(rem_s / 3600.0, 2) AS rem_h, ROUND(awake_s / 60.0) AS awake_min, awake_count,
+                        ROUND(nap_s / 60.0) AS nap_min, ROUND(need_minutes / 60.0, 2) AS need_h, score, score_qualifier, avg_hr, avg_stress,
+                        avg_respiration, avg_spo2, lowest_spo2, feedback, \(flag) AS has_stages
+                    FROM sleep WHERE date BETWEEN ? AND ? ORDER BY date
+                    """, [range.from, range.to]),
+                "average": try Output.record(db, """
+                    SELECT COUNT(*) AS nights, ROUND(AVG(duration_s) / 3600.0, 2) AS sleep_h, ROUND(AVG(deep_s) / 3600.0, 2) AS deep_h,
+                        ROUND(AVG(rem_s) / 3600.0, 2) AS rem_h, ROUND(AVG(score), 1) AS score
+                    FROM sleep WHERE date BETWEEN ? AND ?
+                    """, [range.from, range.to]),
+            ]
+            guard withStages else {
+                return .object(result)
+            }
+            let nights = try String.fetchAll(
+                db,
+                sql: hasStages
+                    ? "SELECT date FROM sleep WHERE date BETWEEN ?1 AND ?2 UNION SELECT DISTINCT date FROM sleep_stage WHERE date BETWEEN ?1 AND ?2 ORDER BY date"
+                    : "SELECT date FROM sleep WHERE date BETWEEN ?1 AND ?2 ORDER BY date",
+                arguments: [range.from, range.to]
+            )
+            result["stages"] = .array(try nights.map { try stages(of: $0, db: db, settings: settings, today: today) })
+            result["about_stages"] = "deep, light, rem and awake, as Garmin scored them. Times are local. Each night's date is the morning it ended. Periods count stretches of one stage; first_*_after_min counts from falling asleep."
+            return .object(result)
         }
     }
 
-    func weeklySummary(_ arguments: Arguments) async throws -> Value {
-        let weeks = min(max(try arguments.int("weeks") ?? 12, 1), 260)
-        let end = try arguments.date("to", today: today) ?? today
-        let firstWeek = end.adding(days: -7 * (weeks - 1)).description
+    func readHeartRate(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_heart_rate", arguments)
+        let minutes = try curveMinutes(arguments)
         return try await reader.read { db in
-            try Output.table(db, VaultQueries.weeks, [firstWeek, end.description])
+            var result: [String: Value] = [
+                "days": try Output.table(db, """
+                    \(Self.days)
+                    SELECT d.date, s.resting_hr, r.resting_7d_avg_bpm AS resting_hr_7d_avg, s.min_hr, s.max_hr,
+                        h.last_night_avg_ms AS hrv_ms, h.last_night_5min_high_ms AS hrv_5min_high_ms, h.weekly_avg_ms AS hrv_weekly_avg_ms,
+                        h.baseline_low_ms AS hrv_baseline_low_ms, h.baseline_high_ms AS hrv_baseline_high_ms, h.status AS hrv_status,
+                        s.spo2_avg, s.respiration_avg
+                    FROM days d
+                    LEFT JOIN daily_summary s ON s.date = d.date
+                    LEFT JOIN heart_rate_daily r ON r.date = d.date
+                    LEFT JOIN hrv h ON h.date = d.date
+                    ORDER BY d.date
+                    """, [range.from, range.to]),
+                "average": try Output.record(db, """
+                    SELECT
+                        (SELECT ROUND(AVG(resting_hr), 1) FROM daily_summary WHERE date BETWEEN ?1 AND ?2) AS resting_hr,
+                        (SELECT ROUND(AVG(last_night_avg_ms), 1) FROM hrv WHERE date BETWEEN ?1 AND ?2) AS hrv_ms
+                    """, [range.from, range.to]),
+            ]
+            if let minutes {
+                result["during_day"] = .array(try range.days.map { day in
+                    Self.curves(on: day, [
+                        ("heart_rate", Self.table(try DayCurve.heartRate(db, on: day, everyMinutes: minutes))),
+                        ("hrv", Self.table(try DayCurve.hrv(db, on: day))),
+                        ("blood_oxygen", Self.table(try DayCurve.bloodOxygen(db, on: day))),
+                    ])
+                })
+            }
+            return .object(result)
         }
     }
 
-    func weightTrend(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 180, maxDays: 3660)
+    func readStress(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_stress", arguments)
+        let minutes = try curveMinutes(arguments)
+        return try await reader.read { db in
+            var result: [String: Value] = [
+                "days": try Output.table(db, """
+                    \(Self.days)
+                    SELECT d.date, s.stress_avg, s.stress_max, s.stress_qualifier, ROUND(s.stress_rest_s / 3600.0, 2) AS rest_h,
+                        ROUND(s.stress_low_s / 3600.0, 2) AS low_stress_h, ROUND(s.stress_medium_s / 3600.0, 2) AS medium_stress_h,
+                        ROUND(s.stress_high_s / 3600.0, 2) AS high_stress_h, s.body_battery_max, s.body_battery_min,
+                        s.body_battery_charged, s.body_battery_drained, s.body_battery_end
+                    FROM days d LEFT JOIN daily_summary s ON s.date = d.date
+                    ORDER BY d.date
+                    """, [range.from, range.to]),
+                "average": try Output.record(db, """
+                    SELECT ROUND(AVG(stress_avg), 1) AS stress_avg, ROUND(AVG(body_battery_max), 1) AS body_battery_max, ROUND(AVG(body_battery_min), 1) AS body_battery_min
+                    FROM daily_summary WHERE date BETWEEN ? AND ?
+                    """, [range.from, range.to]),
+            ]
+            if let minutes {
+                result["during_day"] = .array(try range.days.map { day in
+                    Self.curves(on: day, [("body_battery", Self.table(try DayCurve.bodyBattery(db, on: day, everyMinutes: minutes)))])
+                })
+            }
+            return .object(result)
+        }
+    }
+
+    func readSteps(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_steps", arguments)
+        let minutes = try curveMinutes(arguments)
+        return try await reader.read { db in
+            var result: [String: Value] = [
+                "days": try Output.table(db, """
+                    \(Self.days)
+                    SELECT d.date, s.steps, s.step_goal, s.distance_m, s.floors_ascended, s.floors_descended, s.total_kcal AS kcal_burned,
+                        s.active_kcal, s.bmr_kcal AS resting_kcal, s.intensity_minutes_moderate AS moderate_min, s.intensity_minutes_vigorous AS vigorous_min
+                    FROM days d LEFT JOIN daily_summary s ON s.date = d.date
+                    ORDER BY d.date
+                    """, [range.from, range.to]),
+                "average": try Output.record(db, """
+                    SELECT ROUND(AVG(steps)) AS steps, ROUND(AVG(total_kcal)) AS kcal_burned, ROUND(AVG(active_kcal)) AS active_kcal
+                    FROM daily_summary WHERE date BETWEEN ? AND ?
+                    """, [range.from, range.to]),
+            ]
+            if minutes != nil {
+                result["during_day"] = .array(try range.days.map { day in
+                    let steps = try Output.table(db, "SELECT substr(start_local, 12, 5) AS time, steps FROM steps_interval WHERE date = ? AND steps > 0 ORDER BY start_gmt", [day.description])
+                    return Self.curves(on: day, [("steps", Self.isEmpty(steps) ? Value?.none : steps)])
+                })
+                result["about_during_day"] = "Steps per 15 minutes, without the quarters that had none. Needs Garmin Connect web in FitVault."
+            }
+            return .object(result)
+        }
+    }
+
+    func readWeight(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_weight", arguments)
         return try await reader.read { db in
             let first = try Row.fetchOne(db, sql: "SELECT date, avg7_kg, weight_kg FROM v_weight_daily WHERE date BETWEEN ? AND ? ORDER BY date LIMIT 1", arguments: [range.from, range.to])
             let last = try Row.fetchOne(db, sql: "SELECT date, avg7_kg, weight_kg FROM v_weight_daily WHERE date BETWEEN ? AND ? ORDER BY date DESC LIMIT 1", arguments: [range.from, range.to])
@@ -79,14 +207,17 @@ extension VaultTools {
                 "period": ["from": .string(range.from), "to": .string(range.to)],
                 "summary": .object(summary),
                 "entries": try Output.table(db, "SELECT date, weight_kg, avg7_kg, delta_week_kg FROM v_weight_daily WHERE date BETWEEN ? AND ? ORDER BY date", [range.from, range.to]),
-                "goals": try Output.table(db, "SELECT id, kind, target, start_date, target_date, notes FROM goal WHERE active = 1 AND (kind LIKE '%weight%' OR kind LIKE '%mass%') ORDER BY id"),
-                "garmin_weight_goals": try Output.table(db, "SELECT * FROM weight_goal ORDER BY start_date DESC LIMIT 5"),
+                "body_composition": try Output.table(db, """
+                    SELECT date, body_fat_pct, muscle_mass_kg, bone_mass_kg, body_water_pct, visceral_fat, bmi FROM weight
+                    WHERE date BETWEEN ? AND ? AND COALESCE(body_fat_pct, muscle_mass_kg, body_water_pct) IS NOT NULL ORDER BY ts_gmt
+                    """, [range.from, range.to]),
+                "garmin_weight_goals": try Output.table(db, "SELECT start_date, end_date, goal_kg, goal_type FROM weight_goal ORDER BY start_date DESC LIMIT 5"),
             ]
         }
     }
 
     func listActivities(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 30, maxDays: 36600)
+        let range = try range(of: "list_activities", arguments)
         let limit = try limit(arguments, default: 50, max: 500)
         let type = arguments.string("type").map { "%\($0)%" }
         return try await reader.read { db in
@@ -101,59 +232,8 @@ extension VaultTools {
         }
     }
 
-    func activityDetail(_ arguments: Arguments) async throws -> Value {
-        guard let id = try arguments.int("id") else {
-            throw ToolError("'id' is required.")
-        }
-        return try await reader.read { db in
-            let activity = try Output.record(db, "SELECT * FROM activity WHERE id = ?", [id])
-            guard !activity.isNull else {
-                throw ToolError("No activity with id \(id).")
-            }
-            return [
-                "activity": activity,
-                "exercise_sets": try Output.table(db, "SELECT idx, category, sub_category, sets, reps, max_weight_kg, volume_kg, duration_s FROM exercise_set WHERE activity_id = ? ORDER BY idx", [id]),
-                "workout_steps": try Output.table(db, "SELECT workout_name, step_idx, name, intensity, exercise_category, exercise_name, exercise_weight_value, weight_display_unit, duration_type, duration_value, target_type, target_value, notes FROM workout_step WHERE activity_id = ? ORDER BY workout_idx, step_idx", [id]),
-                "strength_log": try Output.table(db, "SELECT id, exercise, set_number, reps, weight_kg, rpe, notes FROM strength_log WHERE activity_id = ? ORDER BY exercise, set_number", [id]),
-                "has_fit_file": .bool(try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM activity_file WHERE activity_id = ?)", arguments: [id]) ?? false),
-            ]
-        }
-    }
-
-    func sleep(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 30, maxDays: 366)
-        return try await reader.read { db in
-            let timeline = try db.tableExists("sleep_stage") ? "EXISTS(SELECT 1 FROM sleep_stage t WHERE t.date = sleep.date)" : "0"
-            return [
-                "nights": try Output.table(db, """
-                    SELECT date, start_local, end_local, ROUND(duration_s / 3600.0, 2) AS sleep_h, ROUND(deep_s / 3600.0, 2) AS deep_h,
-                        ROUND(light_s / 3600.0, 2) AS light_h, ROUND(rem_s / 3600.0, 2) AS rem_h, ROUND(awake_s / 60.0) AS awake_min,
-                        score, score_qualifier, avg_hr, avg_stress, avg_respiration, avg_spo2, feedback, \(timeline) AS timeline
-                    FROM sleep WHERE date BETWEEN ? AND ? ORDER BY date
-                    """, [range.from, range.to]),
-                "average": try Output.record(db, """
-                    SELECT COUNT(*) AS nights, ROUND(AVG(duration_s) / 3600.0, 2) AS sleep_h, ROUND(AVG(deep_s) / 3600.0, 2) AS deep_h,
-                        ROUND(AVG(rem_s) / 3600.0, 2) AS rem_h, ROUND(AVG(score), 1) AS score
-                    FROM sleep WHERE date BETWEEN ? AND ?
-                    """, [range.from, range.to]),
-            ]
-        }
-    }
-
-    func nutritionLog(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 7, maxDays: 366)
-        return try await reader.read { db in
-            [
-                "daily_totals": try Output.table(db, "SELECT date, kcal, protein_g, carbs_g, fat_g, manual_entries, has_garmin_log FROM v_nutrition_daily WHERE date BETWEEN ? AND ? ORDER BY date", [range.from, range.to]),
-                "meals": try Output.table(db, "SELECT id, date, time, meal, description, kcal, protein_g, carbs_g, fat_g, fiber_g FROM meal_log WHERE date BETWEEN ? AND ? ORDER BY date, time, id", [range.from, range.to]),
-                "garmin_food_log": try Output.table(db, "SELECT date, meal, food_name, servings, kcal, protein_g, carbs_g, fat_g FROM food_log WHERE date BETWEEN ? AND ? ORDER BY date, idx", [range.from, range.to]),
-                "targets": try Output.table(db, "SELECT id, kind, target, target_date FROM goal WHERE active = 1 AND (kind LIKE '%kcal%' OR kind LIKE '%calorie%' OR kind LIKE '%protein%' OR kind LIKE '%carb%' OR kind LIKE '%fat%') ORDER BY id"),
-            ]
-        }
-    }
-
-    func strengthLog(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 90, maxDays: 3660)
+    func readStrength(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_strength", arguments)
         let exercise = arguments.string("exercise").map { "%\($0)%" }
         return try await reader.read { db in
             [
@@ -181,22 +261,64 @@ extension VaultTools {
         }
     }
 
-    func coachingContext() async throws -> Value {
-        let today = today
-        let past = today.adding(days: -7).description
-        let ahead = today.adding(days: 14).description
-        let week = today.adding(days: 7).description
+    func readFood(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_food", arguments)
         return try await reader.read { db in
             [
-                "today": .string(today.description),
-                "weekday": .string(Self.weekdayName(today)),
-                "goals": try Output.table(db, "SELECT id, kind, target, start_date, target_date, notes FROM goal WHERE active = 1 ORDER BY id"),
-                "training_plan": try Output.table(db, "SELECT id, date, title, focus, status, status_notes, details_md FROM training_plan WHERE date BETWEEN ? AND ? ORDER BY date, id", [past, ahead]),
-                "meal_plan": try Output.table(db, "SELECT id, date, meal, title, kcal, protein_g, carbs_g, fat_g FROM meal_plan WHERE date BETWEEN ? AND ? ORDER BY date, meal", [today.description, week]),
-                "grocery_list": try Output.record(db, "SELECT id, week_start, items_md FROM grocery_list ORDER BY week_start DESC, id DESC LIMIT 1"),
-                "recent_notes": try Output.table(db, "SELECT id, date, text, tags FROM note ORDER BY date DESC, id DESC LIMIT 15"),
-                "latest_weight": try Output.record(db, "SELECT date, weight_kg, avg7_kg, delta_week_kg FROM v_weight_daily ORDER BY date DESC LIMIT 1"),
-                "profile": try Output.table(db, "SELECT key, value FROM profile ORDER BY key"),
+                "daily_totals": try Output.table(db, "SELECT date, kcal, protein_g, carbs_g, fat_g, manual_entries, has_garmin_log FROM v_nutrition_daily WHERE date BETWEEN ? AND ? ORDER BY date", [range.from, range.to]),
+                "meals": try Output.table(db, "SELECT id, date, time, meal, description, kcal, protein_g, carbs_g, fat_g, fiber_g FROM meal_log WHERE date BETWEEN ? AND ? ORDER BY date, time, id", [range.from, range.to]),
+                "garmin_food_log": try Output.table(db, "SELECT date, meal, food_name, servings, kcal, protein_g, carbs_g, fat_g FROM food_log WHERE date BETWEEN ? AND ? ORDER BY date, idx", [range.from, range.to]),
+                "water": try Output.table(db, "SELECT date, hydration_ml AS drunk_ml, hydration_goal_ml AS goal_ml FROM daily_summary WHERE date BETWEEN ? AND ? AND hydration_ml > 0 ORDER BY date", [range.from, range.to]),
+            ]
+        }
+    }
+
+    func readGoals(_ arguments: Arguments) async throws -> Value {
+        let past = arguments.bool("include_past") ?? false
+        return try await reader.read { db in
+            try Output.table(db, "SELECT id, kind, target, start_date, target_date, notes, active FROM goal WHERE active = 1 OR ? ORDER BY active DESC, id", [past])
+        }
+    }
+
+    func readTrainingPlan(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_training_plan", arguments)
+        return try await reader.read { db in
+            try Output.table(db, "SELECT id, date, title, focus, status, status_notes, details_md, created_by FROM training_plan WHERE date BETWEEN ? AND ? ORDER BY date, id", [range.from, range.to])
+        }
+    }
+
+    func readMealPlan(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_meal_plan", arguments)
+        return try await reader.read { db in
+            [
+                "meals": try Output.table(db, "SELECT id, date, meal, title, recipe_md, kcal, protein_g, carbs_g, fat_g FROM meal_plan WHERE date BETWEEN ? AND ? ORDER BY date, id", [range.from, range.to]),
+                "grocery_lists": try Output.table(db, "SELECT id, week_start, items_md FROM grocery_list WHERE week_start BETWEEN ? AND ? ORDER BY week_start, id", [range.first.monday.description, range.to]),
+            ]
+        }
+    }
+
+    func readNotes(_ arguments: Arguments) async throws -> Value {
+        let range = try range(of: "read_notes", arguments)
+        let tag = arguments.string("tag").map { "%,\($0.lowercased().replacingOccurrences(of: " ", with: "")),%" }
+        return try await reader.read { db in
+            try Output.table(db, """
+                SELECT id, date, text, tags FROM note
+                WHERE date BETWEEN ? AND ? AND (? IS NULL OR ',' || REPLACE(LOWER(COALESCE(tags, '')), ' ', '') || ',' LIKE ?)
+                ORDER BY date DESC, id DESC
+                """, [range.from, range.to, tag, tag], limit: 200)
+        }
+    }
+
+    func readProfile() async throws -> Value {
+        try await reader.read { db in
+            let zones = try Data.fetchOne(db, sql: "SELECT body FROM raw_payload WHERE dataset = 'heartRateZones' AND key = 'current'")
+            return [
+                "profile": try Output.table(db, "SELECT key, value, updated_at FROM profile ORDER BY key"),
+                "vo2max": try Output.table(db, """
+                    SELECT date AS since, sport, value FROM (SELECT date, sport, value, LAG(value) OVER (PARTITION BY sport ORDER BY date) AS before FROM vo2max)
+                    WHERE before IS NULL OR before <> value ORDER BY date DESC, sport
+                    """, limit: 50),
+                "heart_rate_zones": zones.flatMap { try? JSONDecoder().decode(Value.self, from: $0) } ?? .null,
             ]
         }
     }
@@ -259,69 +381,39 @@ extension VaultTools {
         }
     }
 
-    func recovery(_ arguments: Arguments) async throws -> Value {
-        let range = try period(arguments, defaultDays: 14, maxDays: 366)
-        return try await reader.read { db in
-            [
-                "days": try Output.table(db, """
-                    WITH RECURSIVE days(date) AS (
-                        SELECT ? UNION ALL SELECT date(date, '+1 day') FROM days WHERE date < ?
-                    )
-                    SELECT
-                        d.date,
-                        ROUND(sl.duration_s / 3600.0, 2) AS sleep_h,
-                        ROUND(sl.deep_s / 3600.0, 2) AS deep_h,
-                        ROUND(sl.rem_s / 3600.0, 2) AS rem_h,
-                        sl.score AS sleep_score,
-                        h.last_night_avg_ms AS hrv_ms,
-                        h.baseline_low_ms AS hrv_baseline_low_ms,
-                        h.baseline_high_ms AS hrv_baseline_high_ms,
-                        h.status AS hrv_status,
-                        s.resting_hr,
-                        r.resting_7d_avg_bpm AS resting_hr_7d_avg,
-                        s.stress_avg,
-                        s.body_battery_max,
-                        s.body_battery_min,
-                        s.body_battery_charged,
-                        s.body_battery_drained
-                    FROM days d
-                    LEFT JOIN sleep sl ON sl.date = d.date
-                    LEFT JOIN hrv h ON h.date = d.date
-                    LEFT JOIN daily_summary s ON s.date = d.date
-                    LEFT JOIN heart_rate_daily r ON r.date = d.date
-                    ORDER BY d.date
-                    """, [range.from, range.to]),
-                "averages": try Output.record(db, """
-                    SELECT
-                        (SELECT ROUND(AVG(duration_s) / 3600.0, 2) FROM sleep WHERE date BETWEEN ?1 AND ?2) AS sleep_h,
-                        (SELECT ROUND(AVG(score), 1) FROM sleep WHERE date BETWEEN ?1 AND ?2) AS sleep_score,
-                        (SELECT ROUND(AVG(last_night_avg_ms), 1) FROM hrv WHERE date BETWEEN ?1 AND ?2) AS hrv_ms,
-                        (SELECT ROUND(AVG(resting_hr), 1) FROM daily_summary WHERE date BETWEEN ?1 AND ?2) AS resting_hr,
-                        (SELECT ROUND(AVG(stress_avg), 1) FROM daily_summary WHERE date BETWEEN ?1 AND ?2) AS stress_avg
-                    """, [range.from, range.to]),
-            ]
+    static let days = """
+        WITH RECURSIVE days(date) AS (
+            SELECT ? UNION ALL SELECT date(date, '+1 day') FROM days WHERE date < ?
+        )
+        """
+
+    static func curves(on day: CalendarDate, _ curves: [(name: String, table: Value?)]) -> Value {
+        var result: [String: Value] = ["date": .string(day.description)]
+        for curve in curves {
+            result[curve.name] = curve.table ?? "Nothing recorded for this day."
         }
+        return .object(result)
     }
 
-    func trainingPlan(_ arguments: Arguments) async throws -> Value {
-        let today = today
-        let end = try arguments.date("to", today: today) ?? today.adding(days: 14)
-        let start = try arguments.date("from", today: today) ?? today.adding(days: -7)
-        guard start <= end, (start...end).dayCount <= 366 else {
-            throw ToolError("Use a range of at most 366 days with 'from' before 'to'.")
-        }
-        return try await reader.read { db in
-            try Output.table(db, "SELECT id, date, title, focus, status, status_notes, details_md, created_by FROM training_plan WHERE date BETWEEN ? AND ? ORDER BY date, id", [start.description, end.description])
-        }
+    static func table(_ steps: [DayCurve.Step]) -> Value? {
+        steps.isEmpty ? nil : [
+            "columns": ["time", "avg", "min", "max"],
+            "rows": .array(steps.map { [.string($0.time), point($0.average), point($0.lowest), point($0.highest)] }),
+        ]
     }
 
-    func profileResource() async throws -> Value {
-        try await reader.read { db in
-            [
-                "profile": try Output.table(db, "SELECT key, value, source, updated_at FROM profile ORDER BY key"),
-                "goals": try Output.table(db, "SELECT id, kind, target, start_date, target_date, notes FROM goal WHERE active = 1 ORDER BY id"),
-                "latest_weight": try Output.record(db, "SELECT date, weight_kg, avg7_kg, delta_week_kg FROM v_weight_daily ORDER BY date DESC LIMIT 1"),
-            ]
-        }
+    static func table(_ readings: [DayCurve.Reading]) -> Value? {
+        readings.isEmpty ? nil : [
+            "columns": ["time", "ms"],
+            "rows": .array(readings.map { [.string($0.time), point($0.value)] }),
+        ]
+    }
+
+    static func point(_ value: Double) -> Value {
+        value.rounded() == value ? .int(Int(value)) : .double(value)
+    }
+
+    static func isEmpty(_ table: Value) -> Bool {
+        table.objectValue?["rows"]?.arrayValue?.isEmpty ?? true
     }
 }

@@ -146,7 +146,7 @@ final class AppModel {
     func reloadSettings() {
         settings = (try? vault.loadSettings()) ?? settings
         configureWatch()
-        ai.desk.permissions = settings.aiPermissions
+        ai.apply(settings)
     }
 
     func openVault() async {
@@ -189,7 +189,7 @@ final class AppModel {
         do {
             settings = try vault.updateSettings(change)
             configureWatch()
-            ai.desk.permissions = settings.aiPermissions
+            ai.apply(settings)
         } catch {
             lastError = "Could not save settings: \(error.localizedDescription)"
         }

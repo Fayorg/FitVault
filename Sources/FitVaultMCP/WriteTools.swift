@@ -34,10 +34,7 @@ extension VaultTools {
                 sql: "INSERT INTO meal_log (date, time, meal, description, kcal, protein_g, carbs_g, fat_g, fiber_g, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'claude', ?)",
                 arguments: [date, time, meal, description, kcal, protein, carbs, fat, fiber, now]
             )
-            return [
-                "id": .int(Int(db.lastInsertedRowID)),
-                "day_totals": try Output.record(db, "SELECT date, kcal, protein_g, carbs_g, fat_g, manual_entries FROM v_nutrition_daily WHERE date = ?", [date]),
-            ]
+            return ["id": .int(Int(db.lastInsertedRowID)), "date": .string(date)]
         }
     }
 
@@ -135,7 +132,7 @@ extension VaultTools {
         guard let id = try arguments.int("id") else {
             throw ToolError("'id' is required.")
         }
-        var changes: [(String, (any DatabaseValueConvertible)?)] = []
+        var changes: [(String, String)] = []
         if let status = arguments.string("status") {
             guard ["planned", "done", "skipped", "moved"].contains(status) else {
                 throw ToolError("'status' must be planned, done, skipped or moved.")
@@ -157,15 +154,15 @@ extension VaultTools {
         guard !changes.isEmpty else {
             throw ToolError("Nothing to change.")
         }
-        changes.append(("updated_at", now))
-        let assignments = changes.map { "\($0.0) = ?" }.joined(separator: ", ")
-        let values = StatementArguments(changes.map(\.1) + [id])
+        let changed = Value.object(Dictionary(uniqueKeysWithValues: changes.map { ($0.0, .string($0.1)) }))
+        let assignments = (changes.map(\.0) + ["updated_at"]).map { "\($0) = ?" }.joined(separator: ", ")
+        let values = StatementArguments(changes.map(\.1) + [now]) + [id]
         return try await writer.write { db in
             try db.execute(sql: "UPDATE training_plan SET \(assignments) WHERE id = ?", arguments: values)
             guard db.changesCount == 1 else {
                 throw ToolError("No training session with id \(id).")
             }
-            return try Output.record(db, "SELECT id, date, title, focus, status, status_notes FROM training_plan WHERE id = ?", [id])
+            return ["id": .int(id), "changed": changed]
         }
     }
 
@@ -229,7 +226,7 @@ extension VaultTools {
     func saveGroceryList(_ arguments: Arguments) async throws -> Value {
         let items = try arguments.requiredString("items_md")
         let day = try arguments.date("week_start", today: today) ?? today
-        let monday = day.adding(days: -((day.weekday + 5) % 7))
+        let monday = day.monday
         let now = now
         return try await writer.write { db in
             try db.execute(sql: "INSERT INTO grocery_list (week_start, items_md, created_at) VALUES (?, ?, ?)", arguments: [monday.description, items, now])
@@ -251,7 +248,7 @@ extension VaultTools {
     func deleteEntry(_ arguments: Arguments) async throws -> Value {
         let table = try arguments.requiredString("table")
         guard ToolCatalog.coachTables.contains(table) else {
-            throw ToolError("Only coaching tables can be edited: \(ToolCatalog.coachTables.joined(separator: ", ")).")
+            throw Self.notDeletable
         }
         guard let id = try arguments.int("id") else {
             throw ToolError("'id' is required.")

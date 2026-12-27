@@ -6,15 +6,13 @@ public enum FitVaultServer {
     public static let instructions = """
     FitVault is the user's local copy of their Garmin Connect data plus their coaching tables. It runs on their Mac; nothing leaves it except what you include in the conversation.
     Start with vault_overview to see today's date and which data exists. Units: kg, kcal, meters, seconds unless a column says _h or _min. Dates are local YYYY-MM-DD.
-    Read tools never change anything. Write tools only touch coaching tables (goals, training and meal plans, grocery lists, notes, meal and strength logs); Garmin data is read-only. Bodyweight and height are logged by the user in Garmin Connect and arrive with the next sync.
-    Use run_sql with describe_schema for anything the other tools don't cover.
-    For laps, sets, splits and second-by-second data of one activity, call activity_fit.
+    Each reading tool returns one kind of data: use the one that fits and ask for few days. read_days compares several kinds. Use run_sql with describe_schema only for what the other tools can't answer.
+    Reading tools never change anything. Writing tools only touch what the user keeps in FitVault: goals, training and meal plans, grocery lists, notes, meals and strength sets. Garmin data is read-only. Bodyweight and height are logged by the user in Garmin Connect and arrive with the next sync.
     For a weekly check-in, call weekly_checkin first and follow its steps.
     """
 
     public static let resources = [
         Resource(name: "schema", uri: "fitvault://schema", title: "Vault schema", description: "Tables, views, columns and units.", mimeType: "application/json"),
-        Resource(name: "profile", uri: "fitvault://profile", title: "Profile and goals", description: "Garmin profile settings, active goals and the latest weight.", mimeType: "application/json"),
     ]
 
     final class Client: @unchecked Sendable {

@@ -43,7 +43,28 @@ Chats that run in the cloud (claude.ai, chatgpt.com, the Gemini app, regular cha
 
 ## What they can do
 
-**Read** your metrics, sleep, recovery, weight, activities, food and training. The main tools are `vault_overview`, `daily_metrics`, `weekly_summary`, `sleep`, `recovery`, `list_activities` and `activity_fit`, which opens the original file of an activity with its laps, sets and heart rate. For anything else there is `run_sql`, limited to a single `SELECT`.
+**Read** your data. There is one tool for each kind, so a question always names what the app will see:
+
+| Kind of data | Tools |
+| --- | --- |
+| Sleep | `read_sleep` |
+| Heart rate and HRV | `read_heart_rate` |
+| Stress and Body Battery | `read_stress` |
+| Steps and calories burned | `read_steps` |
+| Weight and body composition | `read_weight` |
+| Activity list | `list_activities` |
+| Activity details | `read_activity` |
+| Strength sets | `read_strength` |
+| Food and water | `read_food` |
+| Goals | `read_goals` |
+| Training plan | `read_training_plan` |
+| Meal plan and grocery lists | `read_meal_plan` |
+| Notes | `read_notes` |
+| Profile and fitness level | `read_profile` |
+
+The activity list is only a preview: name, type, time, distance, calories, average heart rate and training load. Laps, heart rate curves and GPS positions are details, and FitVault asks for them for each activity.
+
+`read_days` puts several kinds next to each other, per day or per week, and asks for each of them. `run_sql` runs the app's own query, limited to a single `SELECT`. The question then says so, and you can look at the query.
 
 **Write** only to your own notes: meals, strength sets, goals, training plans, meal plans, grocery lists and notes. Your Garmin data is never changed.
 
@@ -62,25 +83,32 @@ This is on by default. To turn it off, use **Ask me before AI apps read or chang
 
 | Answer | Reading | Changing |
 | --- | --- | --- |
-| **Allow** | The same data for 10 minutes | This one change |
-| **Allow longer** > 1 hour | The same kind of data, any date | All changes |
-| **Allow longer** > Always | The same kind of data, any date | All changes |
+| **Allow** | The same data and days for 10 minutes | This one change |
+| **Allow longer** > 1 hour | The same kind of data, any date | Changes to the same kind of data |
+| **Allow longer** > Always | The same kind of data, any date | Changes to the same kind of data |
 | **Don't allow** | Refuses the same request for 10 minutes | Refuses the same change for 10 minutes |
+
+To change the 10 minutes, use **How long Allow lasts** in Settings > AI apps. You can choose up to 1 day, and "1 hour" under **Allow longer** then grows with it. **Don't allow** stays at 10 minutes. Changing this setting forgets your recent answers.
+
+With **Always ask**, you answer every request and FitVault remembers nothing. "Always" answers from before are not used until you choose a period again. Requests that come at the same moment share one question.
+
+Deleting always asks, even after "Always". That includes replacing sessions or meals that are already planned.
 
 Answers count for one app only. You can take back an "Always" and forget recent answers in the same settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/ask-settings-dark.png">
-  <img src="images/ask-settings-light.png" width="560" alt="The privacy settings for AI apps, with Claude always allowed to see sleep and weight">
+  <img src="images/ask-settings-light.png" width="560" alt="The privacy settings for AI apps, with Claude always allowed to see sleep and weight and to change the food log">
 </picture>
 
 Good to know:
 
 - If you don't answer within 50 seconds, the app is told to wait for you. The question stays for 5 more minutes. Answer it, then tell the app to try again.
 - FitVault has to be running to ask. If it isn't, it opens by itself. If it can't open, nothing is shared.
-- Without asking, an app can still see today's date, the names of the tables, and for which dates you have data.
+- Without asking, an app can still see today's date, the names of the tables, for which dates you have data, and when FitVault last synced.
 - After updating from a version that didn't ask, restart your AI apps once. FitVault shows which ones.
-- If an AI app works for you while you're away, for example on a schedule, choose Always for it.
+- Tools can get new names in an update. If an app says a tool is unknown, restart it.
+- If an AI app works for you while you're away, for example on a schedule, choose Always for it, and don't use **Always ask**.
 - Long texts are shortened in the question. For a training plan or meal plan you see the days and titles.
 - The app's name comes from the app itself. FitVault also shows which Mac app it runs in.
 
@@ -90,4 +118,4 @@ This stops the FitVault tools, not every way to your files. An AI app that can r
 
 What an app reads becomes part of your conversation and goes to its provider (Anthropic, OpenAI, Google…).
 
-GPS positions are not shared unless you turn on **Share GPS locations with AI apps** in Settings > AI apps. Town names in activities stay visible.
+GPS positions are not shared unless you turn on **Share GPS locations with AI apps** in Settings > AI apps. The question about an activity says whether they are included. Town names in activities stay visible.

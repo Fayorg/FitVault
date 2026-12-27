@@ -71,10 +71,9 @@ struct GuardedVaultTests {
         defer { harness.remove() }
         let answer = try await harness.runner().call("vault_overview", arguments: nil, client: harness.client)
         #expect(!answer.isError)
-        #expect(answer.text.contains("75 kg"))
-        #expect(!answer.text.contains("not_shared"))
-        let meal = try await harness.runner().call("log_meal", arguments: ["description": "Oats", "kcal": 500], client: harness.client)
-        #expect(meal.text.contains("day_totals"))
+        #expect(try await harness.runner().call("read_goals", arguments: nil, client: harness.client).text.contains("75 kg"))
+        #expect(try await !harness.runner().call("log_meal", arguments: ["description": "Oats", "kcal": 500], client: harness.client).isError)
+        #expect(try harness.meals() == 1)
     }
 
     @Test("A read waits for the answer")
@@ -83,7 +82,7 @@ struct GuardedVaultTests {
         defer { harness.remove() }
         try harness.listen()
         let runner = harness.runner()
-        let call = Task { try await runner.call("sleep", arguments: ["from": "today"], client: harness.client) }
+        let call = Task { try await runner.call("read_sleep", arguments: ["from": "today"], client: harness.client) }
         let question = try await harness.question()
         #expect(question.caller.name.hasPrefix("Claude Code"))
         #expect(AccessText(today: .today()).headline(question.request) == "see your sleep from last night")
@@ -91,8 +90,26 @@ struct GuardedVaultTests {
         let answer = try await call.value
         #expect(!answer.isError)
         #expect(answer.text.contains("81"))
-        let again = try await runner.call("sleep", arguments: ["from": "today"], client: harness.client)
+        let again = try await runner.call("read_sleep", arguments: ["from": "today"], client: harness.client)
         #expect(again == answer)
+    }
+
+    @Test("When FitVault always asks, nothing can be allowed in advance")
+    func everyTime() async throws {
+        let harness = try GuardedHarness()
+        defer { harness.remove() }
+        harness.desk.period = .everyTime
+        try harness.listen()
+        let runner = harness.runner()
+        let ahead = try await runner.call("request_access", arguments: ["data": [["kind": "sleep", "from": "today"]]], client: harness.client)
+        #expect(ahead == ToolAnswer(text: ApprovalReply.eachRequest, isError: false))
+        #expect(harness.desk.pending.isEmpty)
+        #expect(try await runner.call("request_access", arguments: ["data": []], client: harness.client).isError)
+        for choice in [ApprovalChoice.allow, .refuse] {
+            let call = Task { try await runner.call("read_sleep", arguments: ["from": "today"], client: harness.client) }
+            harness.desk.answer([try await harness.question().id], with: choice)
+            #expect(try await call.value.isError == (choice == .refuse))
+        }
     }
 
     @Test("A refused read returns no data")
@@ -101,7 +118,7 @@ struct GuardedVaultTests {
         defer { harness.remove() }
         try harness.listen()
         let runner = harness.runner()
-        let call = Task { try await runner.call("sleep", arguments: ["from": "today"], client: harness.client) }
+        let call = Task { try await runner.call("read_sleep", arguments: ["from": "today"], client: harness.client) }
         harness.desk.answer([try await harness.question().id], with: .refuse)
         #expect(try await call.value == .failure(ApprovalReply.refused))
     }
@@ -120,13 +137,51 @@ struct GuardedVaultTests {
         harness.desk.answer([question.id], with: .allow)
         let answer = try await first.value
         #expect(!answer.isError)
-        #expect(!answer.text.contains("day_totals\""))
-        #expect(answer.text.contains("not_shared"))
+        #expect(!answer.text.contains("500"))
         #expect(try harness.meals() == 1)
         let second = Task { try await runner.call("log_meal", arguments: meal, client: harness.client) }
         harness.desk.answer([try await harness.question().id], with: .refuse)
         #expect(try await second.value.isError)
         #expect(try harness.meals() == 1)
+    }
+
+    @Test("Every deletion is asked again, also after Always")
+    func deleting() async throws {
+        let harness = try GuardedHarness()
+        defer { harness.remove() }
+        try harness.listen()
+        try await harness.vault.openDatabase().writer.write { db in
+            for id in 1...2 {
+                try db.execute(sql: "INSERT INTO meal_log (id, date, description, created_at) VALUES (?, '2026-12-16', 'Oats', '')", arguments: [id])
+            }
+        }
+        let runner = harness.runner()
+        let log = Task { try await runner.call("log_meal", arguments: ["description": "Rice"], client: harness.client) }
+        harness.desk.answer([try await harness.question().id], with: .allowAlways)
+        #expect(try await !log.value.isError)
+        #expect(try await !runner.call("log_meal", arguments: ["description": "Soup"], client: harness.client).isError)
+        #expect(try harness.meals() == 4)
+        for (id, choice) in [(1, ApprovalChoice.allowAlways), (2, .refuse)] {
+            let call = Task { try await runner.call("delete_entry", arguments: ["table": "meal_log", "id": .int(id)], client: harness.client) }
+            let question = try await harness.question()
+            #expect(ApprovalQuestion.questions([question])[0].longer(.tenMinutes) == nil)
+            harness.desk.answer([question.id], with: choice)
+            #expect(try await call.value.isError == (choice == .refuse))
+        }
+        #expect(try harness.meals() == 3)
+    }
+
+    @Test("A tool name from an older version tells the app to restart, without a question")
+    func oldNames() async throws {
+        let harness = try GuardedHarness()
+        defer { harness.remove() }
+        try harness.listen()
+        for name in ["sleep", "daily_metrics", "coaching_context", "activity_fit"] {
+            let answer = try await harness.runner().call(name, arguments: nil, client: harness.client)
+            #expect(answer.isError)
+            #expect(answer.text.contains("restart this app"), "\(answer.text)")
+        }
+        #expect(harness.desk.pending.isEmpty)
     }
 
     @Test("The overview comes without personal details and without a question")
@@ -136,7 +191,7 @@ struct GuardedVaultTests {
         try harness.listen()
         let answer = try await harness.runner().call("vault_overview", arguments: nil, client: harness.client)
         #expect(!answer.isError)
-        #expect(answer.text.contains("coverage"))
+        #expect(answer.text.contains("last_sync"))
         #expect(!answer.text.contains("75 kg"))
         #expect(!answer.text.contains("height_cm"))
         #expect(harness.desk.pending.isEmpty)
@@ -158,7 +213,7 @@ struct GuardedVaultTests {
         let harness = try GuardedHarness(patience: .milliseconds(100))
         defer { harness.remove() }
         try harness.listen()
-        let answer = try await harness.runner().call("sleep", arguments: nil, client: harness.client)
+        let answer = try await harness.runner().call("read_sleep", arguments: nil, client: harness.client)
         #expect(answer == .failure(ApprovalReply.waiting))
         #expect(harness.desk.pending.count == 1)
     }
@@ -169,7 +224,7 @@ struct GuardedVaultTests {
         defer { harness.remove() }
         try harness.listen()
         let runner = harness.runner()
-        let call = Task { try await runner.call("sleep", arguments: nil, client: harness.client) }
+        let call = Task { try await runner.call("read_sleep", arguments: nil, client: harness.client) }
         _ = try await harness.question()
         call.cancel()
         await #expect(throws: CancellationError.self) { try await call.value }
@@ -185,7 +240,7 @@ struct GuardedVaultTests {
         let failing = harness.runner(launchTimeout: .milliseconds(300), launch: {})
         #expect(try await failing.call("vault_overview", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
         await #expect(throws: MCPError.self) {
-            _ = try await harness.runner().resource("fitvault://profile", client: harness.client)
+            _ = try await harness.runner().resource("fitvault://schema", client: harness.client)
         }
     }
 
@@ -208,9 +263,9 @@ struct GuardedVaultTests {
         let harness = try GuardedHarness(asking: false)
         defer { harness.remove() }
         try Data(#"{"syncIntervalHours":3}"#.utf8).write(to: harness.vault.paths.settings)
-        #expect(try await harness.runner().call("sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
+        #expect(try await harness.runner().call("read_sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
         try FileManager.default.removeItem(at: harness.vault.paths.settings)
-        #expect(try await harness.runner().call("sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
+        #expect(try await harness.runner().call("read_sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
     }
 
     @Test("Settings that can't be read mean asking")
@@ -219,7 +274,7 @@ struct GuardedVaultTests {
         defer { harness.remove() }
         try Data("{broken".utf8).write(to: harness.vault.paths.settings)
         #expect(harness.vault.asksBeforeAI)
-        let answer = try await harness.runner().call("sleep", arguments: nil, client: harness.client)
+        let answer = try await harness.runner().call("read_sleep", arguments: nil, client: harness.client)
         #expect(answer == .failure(ApprovalReply.unreachable))
     }
 
@@ -229,11 +284,11 @@ struct GuardedVaultTests {
         defer { harness.remove() }
         try harness.listen()
         let runner = harness.runner()
-        #expect(try await !runner.call("sleep", arguments: nil, client: harness.client).isError)
+        #expect(try await !runner.call("read_sleep", arguments: nil, client: harness.client).isError)
         try harness.vault.updateSettings { $0.askBeforeAI = true }
-        #expect(try await runner.call("sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.waiting))
+        #expect(try await runner.call("read_sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.waiting))
         try harness.vault.updateSettings { $0.askBeforeAI = false }
-        #expect(try await !runner.call("sleep", arguments: nil, client: harness.client).isError)
+        #expect(try await !runner.call("read_sleep", arguments: nil, client: harness.client).isError)
     }
 
     @Test("A long data folder path still gets a socket")
@@ -256,7 +311,7 @@ struct GuardedVaultTests {
         }
         let answers = try await withThrowingTaskGroup(of: ToolAnswer.self) { group in
             for _ in 0..<4 {
-                group.addTask { try await AppClient.send(AppRequest(client: ClientInfo(name: "a"), tool: "sleep"), to: socket) }
+                group.addTask { try await AppClient.send(AppRequest(client: ClientInfo(name: "a"), tool: "read_sleep"), to: socket) }
             }
             var answers: [ToolAnswer] = []
             for try await answer in group {
@@ -290,7 +345,7 @@ struct GuardedVaultTests {
         let tools = try await client.listTools().tools.map(\.name)
         #expect(tools.contains("request_access") == asking)
         #expect(tools.count == ToolCatalog.all.count + (asking ? 1 : 0))
-        let call = Task { try await client.callTool(name: "sleep", arguments: ["from": "today"]) }
+        let call = Task { try await client.callTool(name: "read_sleep", arguments: ["from": "today"]) }
         if asking {
             let question = try await harness.question()
             #expect(question.caller.name.hasPrefix("Codex"))

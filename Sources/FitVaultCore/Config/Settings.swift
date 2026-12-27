@@ -37,16 +37,47 @@ public enum HistoryChoice: String, Codable, Sendable, CaseIterable {
     }
 }
 
+public enum AnswerPeriod: String, Codable, Sendable, CaseIterable {
+    case everyTime = "always"
+    case tenMinutes = "10m"
+    case thirtyMinutes = "30m"
+    case oneHour = "1h"
+    case fourHours = "4h"
+    case oneDay = "1d"
+
+    public var title: String {
+        switch self {
+        case .everyTime: return "Always ask"
+        case .tenMinutes: return "10 minutes"
+        case .thirtyMinutes: return "30 minutes"
+        case .oneHour: return "1 hour"
+        case .fourHours: return "4 hours"
+        case .oneDay: return "1 day"
+        }
+    }
+
+    public var seconds: TimeInterval {
+        switch self {
+        case .everyTime: return 0
+        case .tenMinutes: return 600
+        case .thirtyMinutes: return 1800
+        case .oneHour: return 3600
+        case .fourHours: return 14400
+        case .oneDay: return 86400
+        }
+    }
+}
+
 public struct AIPermission: Codable, Sendable, Hashable, Identifiable {
     public var client: String
     public var name: String
-    public var kinds: [String]
-    public var changes: Bool
+    public var reads: [String]
+    public var changes: [String]
 
-    public init(client: String, name: String, kinds: [String] = [], changes: Bool = false) {
+    public init(client: String, name: String, reads: [String] = [], changes: [String] = []) {
         self.client = client
         self.name = name
-        self.kinds = kinds
+        self.reads = reads
         self.changes = changes
     }
 
@@ -69,6 +100,7 @@ public struct Settings: Codable, Sendable, Hashable {
     public var apiKeyExpiry: CalendarDate?
     public var shareLocationWithAI: Bool
     public var askBeforeAI: Bool
+    public var aiAnswerPeriod: AnswerPeriod
     public var aiPermissions: [AIPermission]
     public var aiAskingSince: Date?
     public var confirmsAllow: Bool
@@ -100,6 +132,7 @@ public struct Settings: Codable, Sendable, Hashable {
         apiKeyExpiry: CalendarDate? = nil,
         shareLocationWithAI: Bool = false,
         askBeforeAI: Bool = true,
+        aiAnswerPeriod: AnswerPeriod = .tenMinutes,
         aiPermissions: [AIPermission] = [],
         aiAskingSince: Date? = nil,
         confirmsAllow: Bool = false,
@@ -130,6 +163,7 @@ public struct Settings: Codable, Sendable, Hashable {
         self.apiKeyExpiry = apiKeyExpiry
         self.shareLocationWithAI = shareLocationWithAI
         self.askBeforeAI = askBeforeAI
+        self.aiAnswerPeriod = aiAnswerPeriod
         self.aiPermissions = aiPermissions
         self.aiAskingSince = aiAskingSince
         self.confirmsAllow = confirmsAllow
@@ -167,6 +201,7 @@ public struct Settings: Codable, Sendable, Hashable {
         apiKeyExpiry = try container.decodeIfPresent(CalendarDate.self, forKey: .apiKeyExpiry)
         shareLocationWithAI = try container.decodeIfPresent(Bool.self, forKey: .shareLocationWithAI) ?? defaults.shareLocationWithAI
         askBeforeAI = try container.decodeIfPresent(Bool.self, forKey: .askBeforeAI) ?? defaults.askBeforeAI
+        aiAnswerPeriod = container.contains(.aiAnswerPeriod) ? (try? container.decode(AnswerPeriod.self, forKey: .aiAnswerPeriod)) ?? .everyTime : defaults.aiAnswerPeriod
         aiPermissions = (try? container.decodeIfPresent([AIPermission].self, forKey: .aiPermissions)) ?? []
         aiAskingSince = try? container.decodeIfPresent(Date.self, forKey: .aiAskingSince)
         confirmsAllow = (try? container.decodeIfPresent(Bool.self, forKey: .confirmsAllow)) ?? defaults.confirmsAllow
@@ -259,6 +294,7 @@ public struct Settings: Codable, Sendable, Hashable {
         copy.watchPauseMinutes = watchPauseMinutes
         copy.apiKeyExpiry = apiKeyExpiry
         copy.askBeforeAI = askBeforeAI
+        copy.aiAnswerPeriod = aiAnswerPeriod
         copy.aiPermissions = aiPermissions
         copy.aiAskingSince = aiAskingSince
         copy.confirmsAllow = confirmsAllow

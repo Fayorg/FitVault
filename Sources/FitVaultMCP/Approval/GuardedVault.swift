@@ -8,13 +8,15 @@ enum ApprovalReply {
     static let waiting = "The user hasn't answered yet. Tell them FitVault is asking for permission in the menu bar, then call this tool again with exactly the same arguments. Don't look for another way to get the data."
     static let unreachable = "FitVault asks the user before it shares or changes data, but the FitVault app isn't running and couldn't be opened. Ask the user to open FitVault, then try again. Don't look for another way to get the data."
 
+    static let eachRequest = "The user answers every request on its own, so nothing can be allowed in advance. Go on and call the tools you need. Each of them asks."
+
     static let locked = "FitVault is locked and the user didn't unlock it. Ask them to click the FitVault icon in the menu bar and unlock it, then try again. Don't look for another way to get the data."
     static let unlocking = "FitVault is locked and is asking the user to unlock it. Tell them, then call this tool again with exactly the same arguments. Don't look for another way to get the data."
 
     static let instructions = """
 
     The user has FitVault ask them before data is shared or changed. A question can appear on their screen for each call, and the call waits for the answer.
-    Ask only for the days you need. Before reading several kinds of data, call request_access once.
+    Ask only for the kinds of data and the days you need. Before calling several reading tools, call request_access once with everything you'll read. Deleting always asks.
     If a tool says the user hasn't answered yet, tell them, then call it again with the same arguments. If they say no, accept it.
     """
 }
@@ -56,17 +58,16 @@ public struct GuardedVault: Sendable {
         }
         tools.applySettings()
         guard vault.asksBeforeAI else {
-            return await run(request, tools, withholding: [])
+            return await run(request, tools)
         }
         let access: AccessRequest?
         do {
-            if let tool = request.tool {
-                access = try await tools.access(to: tool, arguments: request.arguments)
-            } else {
-                access = tools.access(toResource: request.resource ?? "")
-            }
+            access = if let tool = request.tool { try await tools.access(to: tool, arguments: request.arguments) } else { nil }
         } catch {
             return await ToolAnswer.catching { throw error }
+        }
+        if request.tool == "request_access", await desk.period == .everyTime {
+            return ToolAnswer(text: ApprovalReply.eachRequest, isError: false)
         }
         if let access {
             switch await desk.ask(access, from: caller, patience: ContinuousClock.now.duration(to: deadline)) {
@@ -75,7 +76,7 @@ public struct GuardedVault: Sendable {
             case .waiting: return .failure(ApprovalReply.waiting)
             }
         }
-        return await run(request, tools, withholding: await withheld(request, tools, caller).sorted())
+        return await run(request, tools)
     }
 
     public func run(_ command: AppCommand, from caller: Caller, print: @escaping VaultCommands.Printer) async -> Int32 {
@@ -97,24 +98,13 @@ public struct GuardedVault: Sendable {
         }
     }
 
-    private func run(_ request: AppRequest, _ tools: VaultTools, withholding keys: [String]) async -> ToolAnswer {
+    private func run(_ request: AppRequest, _ tools: VaultTools) async -> ToolAnswer {
         if let tool = request.tool {
-            return await tools.answer(tool, arguments: request.arguments, withholding: keys)
+            return await tools.answer(tool, arguments: request.arguments)
         }
         return await ToolAnswer.catching {
             try await tools.resource(request.resource ?? "")
         }
-    }
-
-    private func withheld(_ request: AppRequest, _ tools: VaultTools, _ caller: Caller) async -> [String] {
-        guard let tool = request.tool else {
-            return []
-        }
-        var keys: [String] = []
-        for extra in tools.extras(of: tool, arguments: request.arguments) where await !desk.covers(.read([extra.need]), for: caller) {
-            keys += extra.keys
-        }
-        return keys
     }
 }
 

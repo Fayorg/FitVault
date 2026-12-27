@@ -5,55 +5,8 @@ import GRDB
 import MCP
 
 extension VaultTools {
-    static let maxTimelineNights = 14
-
-    func sleepStages(_ arguments: Arguments) async throws -> Value {
-        let settings = settings()
-        let today = today
-        let requested = try arguments.date("date", today: today)
-        let hasRange = arguments.string("from") != nil || arguments.string("to") != nil
-        if requested != nil, hasRange {
-            throw ToolError("Give either 'date' or 'from'/'to', not both.")
-        }
-        let range: (from: String, to: String)? = try requested.map { ($0.description, $0.description) }
-            ?? (hasRange ? period(arguments, defaultDays: 7, maxDays: Self.maxTimelineNights) : nil)
-        return try await reader.read { db in
-            let hasStages = try db.tableExists("sleep_stage")
-            let span: (from: String, to: String)
-            if let range {
-                span = range
-            } else if let latest = try String.fetchOne(db, sql: "SELECT MAX(date) FROM sleep") {
-                span = (latest, latest)
-            } else {
-                return ["nights": [], "note": "No sleep is recorded yet."]
-            }
-            let nights = try String.fetchAll(
-                db,
-                sql: hasStages
-                    ? "SELECT date FROM sleep WHERE date BETWEEN ?1 AND ?2 UNION SELECT DISTINCT date FROM sleep_stage WHERE date BETWEEN ?1 AND ?2 ORDER BY date"
-                    : "SELECT date FROM sleep WHERE date BETWEEN ?1 AND ?2 ORDER BY date",
-                arguments: [span.from, span.to]
-            )
-            guard !nights.isEmpty else {
-                let when = span.from == span.to ? "on \(span.from)" : "between \(span.from) and \(span.to)"
-                return ["nights": [], "note": .string("No sleep is recorded \(when).")]
-            }
-            let values = try nights.map { try night($0, db: db, settings: settings, today: today) }
-            return [
-                "nights": .array(values),
-                "stages": "deep, light, rem and awake, as Garmin scored them. Times are local. Each night's date is the morning it ended. Periods count stretches of one stage; first_*_after_min counts from falling asleep.",
-            ]
-        }
-    }
-
-    func night(_ date: String, db: Database, settings: Settings, today: CalendarDate) throws -> Value {
+    func stages(of date: String, db: Database, settings: Settings, today: CalendarDate) throws -> Value {
         var result: [String: Value] = ["date": .string(date)]
-        if let row = try Row.fetchOne(db, sql: "SELECT start_local, end_local, duration_s, score FROM sleep WHERE date = ?", arguments: [date]) {
-            result["bedtime"] = Output.value(row[0] as DatabaseValue)
-            result["wake"] = Output.value(row[1] as DatabaseValue)
-            result["sleep_h"] = (row["duration_s"] as Double?).map { .double(($0 / 36).rounded() / 100) } ?? .null
-            result["score"] = Output.value(row[3] as DatabaseValue)
-        }
         let segments = try SleepTimeline.segments(db, night: date)
         guard !segments.isEmpty else {
             result["segments"] = []
