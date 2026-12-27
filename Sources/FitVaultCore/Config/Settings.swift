@@ -98,7 +98,7 @@ public struct Settings: Codable, Sendable, Hashable {
         backupWeeklyRetention: Int = 8,
         apiKeyExpiry: CalendarDate? = nil,
         shareLocationWithAI: Bool = false,
-        askBeforeAI: Bool = false,
+        askBeforeAI: Bool = true,
         aiPermissions: [AIPermission] = [],
         aiAskingSince: Date? = nil,
         connectWebEnabled: Bool = false,

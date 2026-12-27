@@ -10,6 +10,7 @@ final class AIRequests {
 
     let desk = ApprovalDesk()
     private(set) var problem: String?
+    private(set) var appsToRestart: [String] = []
 
     @ObservationIgnored private var listener: AppListener?
     @ObservationIgnored private var panel: ApprovalPanel?
@@ -40,12 +41,13 @@ final class AIRequests {
         }
     }
 
-    static func appsToRestart(since start: Date?) async -> [String] {
-        guard let start else {
-            return []
+    func findAppsToRestart(_ settings: FitVaultCore.Settings) async {
+        guard settings.askBeforeAI, let start = settings.aiAskingSince else {
+            appsToRestart = []
+            return
         }
-        return await Task.detached {
-            let names = RunningProgram.all(named: serverName)
+        appsToRestart = await Task.detached {
+            let names = RunningProgram.all(named: Self.serverName)
                 .filter { $0.startedAt < start }
                 .map { $0.hostApplication?.deletingPathExtension().lastPathComponent ?? "An AI app in a terminal" }
             return Set(names).sorted()

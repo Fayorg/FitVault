@@ -6,13 +6,14 @@ import Testing
 struct AIPermissionTests {
     let permission = AIPermission(client: "claude-code|/Applications/A.app", name: "Claude Code in A", kinds: ["sleep"], changes: true)
 
-    @Test("Asking is off in old settings and survives saving")
+    @Test("Asking is on for new and older settings, and off stays off")
     func saving() throws {
         let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"syncIntervalHours":3}"#.utf8))
-        #expect(!old.askBeforeAI)
+        #expect(old.askBeforeAI)
+        #expect(Settings().askBeforeAI)
         #expect(old.aiPermissions.isEmpty)
         #expect(old.aiAskingSince == nil)
-        let settings = Settings(askBeforeAI: true, aiPermissions: [permission], aiAskingSince: Date(timeIntervalSince1970: 1_800_000_000))
+        let settings = Settings(askBeforeAI: false, aiPermissions: [permission], aiAskingSince: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(settings)) == settings)
     }
 

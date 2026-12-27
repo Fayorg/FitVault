@@ -4,7 +4,6 @@ import SwiftUI
 
 struct AIPrivacySection: View {
     @Environment(AppModel.self) private var model
-    @State private var appsToRestart: [String] = []
     @State private var forgot = false
 
     var body: some View {
@@ -20,9 +19,9 @@ struct AIPrivacySection: View {
                 if let problem = model.ai.problem {
                     SettingsNote(problem, style: .red)
                 }
-                if !appsToRestart.isEmpty {
+                if !model.ai.appsToRestart.isEmpty {
                     SettingsRow(
-                        title: "Restart \(appsToRestart.formatted(.list(type: .and)))",
+                        title: "Restart \(model.ai.appsToRestart.formatted(.list(type: .and)))",
                         detail: "Still using an older version of FitVault, which doesn't ask."
                     ) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -30,7 +29,7 @@ struct AIPrivacySection: View {
                             .accessibilityHidden(true)
                     } control: {
                         Button("Check again") {
-                            Task { await reload() }
+                            Task { await model.ai.findAppsToRestart(model.settings) }
                         }
                     }
                 }
@@ -67,15 +66,11 @@ struct AIPrivacySection: View {
         }
         .task(id: model.settings.askBeforeAI) {
             forgot = false
-            await reload()
+            await model.ai.findAppsToRestart(model.settings)
         }
         .onChange(of: model.ai.isAsking) {
             forgot = false
         }
-    }
-
-    func reload() async {
-        appsToRestart = model.settings.askBeforeAI ? await AIRequests.appsToRestart(since: model.settings.aiAskingSince) : []
     }
 
     func summary(_ permission: AIPermission) -> String {

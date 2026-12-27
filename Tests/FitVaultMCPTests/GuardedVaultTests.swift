@@ -206,6 +206,16 @@ struct GuardedVaultTests {
         #expect(try await !runner.call("vault_overview", arguments: nil, client: harness.client).isError)
     }
 
+    @Test("Without a choice in the settings, or without settings, FitVault asks")
+    func askingByDefault() async throws {
+        let harness = try GuardedHarness(asking: false)
+        defer { harness.remove() }
+        try Data(#"{"syncIntervalHours":3}"#.utf8).write(to: harness.vault.paths.settings)
+        #expect(try await harness.runner().call("sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
+        try FileManager.default.removeItem(at: harness.vault.paths.settings)
+        #expect(try await harness.runner().call("sleep", arguments: nil, client: harness.client) == .failure(ApprovalReply.unreachable))
+    }
+
     @Test("Settings that can't be read mean asking")
     func unreadableSettings() async throws {
         let harness = try GuardedHarness(asking: false)
