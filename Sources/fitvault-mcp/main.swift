@@ -14,9 +14,9 @@ if arguments.contains("--version") {
 }
 
 do {
-    let tools = try VaultTools.open(vault: Vault(paths: paths))
-    let server = await FitVaultServer.make(tools: tools)
-    try await server.start(transport: StdioTransport())
+    let app = FitVaultApp.bundle(containing: Bundle.main.executableURL)
+    let runner = ToolRunner(vault: Vault(paths: paths), launch: FitVaultApp.launcher(for: app, paths: paths))
+    let server = try await FitVaultServer.start(runner, transport: StdioTransport())
     await server.waitUntilCompleted()
 } catch {
     FileHandle.standardError.write(Data("fitvault-mcp: \(error)\n".utf8))

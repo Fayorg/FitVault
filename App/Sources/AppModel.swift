@@ -58,6 +58,7 @@ final class AppModel {
     var connectWebETA: TimeInterval?
     var connectWebDataset: Dataset?
     let watch = WatchConnection()
+    let ai = AIRequests()
 
     private var downloadEstimate: DownloadEstimate?
     private var syncTask: Task<Void, Never>?
@@ -86,6 +87,9 @@ final class AppModel {
     }
 
     var menuBarSymbol: String {
+        if ai.isAsking {
+            return "hand.raised.fill"
+        }
         if syncing {
             return "arrow.triangle.2.circlepath"
         }
@@ -114,6 +118,7 @@ final class AppModel {
         } catch {
             lastError = "Could not open the vault: \(error.localizedDescription)"
         }
+        startAnsweringAI()
         keySource = await APIKeyResolver().resolvedSource()
         await refresh()
         observeSystem()
@@ -128,12 +133,24 @@ final class AppModel {
     func reloadSettings() {
         settings = (try? vault.loadSettings()) ?? settings
         configureWatch()
+        ai.desk.permissions = settings.aiPermissions
+    }
+
+    private func startAnsweringAI() {
+        if settings.aiAskingSince == nil {
+            update { $0.aiAskingSince = Date() }
+        }
+        ai.desk.permissions = settings.aiPermissions
+        ai.start(vault: vault, isRestoring: { [weak self] in self?.restoringBackup ?? false }) { [weak self] permissions in
+            self?.update { $0.aiPermissions = permissions }
+        }
     }
 
     func update(_ change: (inout Settings) -> Void) {
         do {
             settings = try vault.updateSettings(change)
             configureWatch()
+            ai.desk.permissions = settings.aiPermissions
         } catch {
             lastError = "Could not save settings: \(error.localizedDescription)"
         }

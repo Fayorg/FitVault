@@ -58,6 +58,9 @@ struct MenuView: View {
         .frame(width: Self.width)
         .background(PopupWindowFitter(height: min(contentHeight, maximumHeight)))
         .task {
+            await model.ai.findAppsToRestart(model.settings)
+        }
+        .task {
             await model.refresh()
         }
         .task {
@@ -302,6 +305,18 @@ struct MenuView: View {
             MenuNotice(title: notice.title, text: notice.message, symbol: "externaldrive.badge.exclamationmark", tint: .statusWarning) {
                 Button("Backups") {
                     showSettings(.backups)
+                }
+            }
+        }
+        if !model.ai.appsToRestart.isEmpty {
+            MenuNotice(
+                title: "Restart \(model.ai.appsToRestart.formatted(.list(type: .and)))",
+                text: "FitVault now asks you before AI apps get your data. This works after a restart.",
+                symbol: "hand.raised",
+                tint: .statusWarning
+            ) {
+                Button("Settings") {
+                    showSettings(.aiApps)
                 }
             }
         }

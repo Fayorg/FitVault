@@ -17,12 +17,31 @@ public enum FitVaultServer {
         Resource(name: "profile", uri: "fitvault://profile", title: "Profile and goals", description: "Garmin profile settings, active goals and the latest weight.", mimeType: "application/json"),
     ]
 
-    public static func make(tools: VaultTools) async -> Server {
+    final class Client: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = ClientInfo(name: "unknown")
+
+        var info: ClientInfo {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
+
+    public static func start(_ runner: ToolRunner, transport: any Transport) async throws -> Server {
+        let client = Client()
+        let server = await make(runner, client: client)
+        try await server.start(transport: transport) { info, _ in
+            client.info = ClientInfo(name: info.name, title: info.title)
+        }
+        return server
+    }
+
+    static func make(_ runner: ToolRunner, client: Client) async -> Server {
         let server = Server(
             name: "fitvault",
             version: Vault.version,
             title: "FitVault",
-            instructions: instructions,
+            instructions: instructions + (runner.asks ? "\n" + ApprovalReply.instructions : ""),
             capabilities: Server.Capabilities(
                 prompts: .init(listChanged: false),
                 resources: .init(subscribe: false, listChanged: false),
@@ -33,20 +52,20 @@ public enum FitVaultServer {
             ListResources.Result(resources: resources)
         }
         await server.withMethodHandler(ReadResource.self) { params in
-            let text = try await tools.resource(params.uri)
+            let text = try await runner.resource(params.uri, client: client.info)
             return ReadResource.Result(contents: [.text(text, uri: params.uri, mimeType: "application/json")])
         }
         await server.withMethodHandler(ListTools.self) { _ in
-            ListTools.Result(tools: tools.tools)
+            ListTools.Result(tools: runner.asks ? [ToolCatalog.requestAccess] + ToolCatalog.all : ToolCatalog.all)
         }
         await server.withMethodHandler(CallTool.self) { params in
-            await tools.call(params.name, arguments: params.arguments)
+            try await runner.call(params.name, arguments: params.arguments, client: client.info).result
         }
         await server.withMethodHandler(ListPrompts.self) { _ in
             ListPrompts.Result(prompts: Prompts.all)
         }
         await server.withMethodHandler(GetPrompt.self) { params in
-            try Prompts.get(params.name, arguments: params.arguments, today: tools.today)
+            try Prompts.get(params.name, arguments: params.arguments, today: runner.today)
         }
         return server
     }

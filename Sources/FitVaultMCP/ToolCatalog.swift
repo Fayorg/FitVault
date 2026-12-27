@@ -15,6 +15,20 @@ enum ToolCatalog {
 
     static let all: [Tool] = readTools + writeTools
 
+    static let requestable = DataKind.allCases.filter { $0 != .everything }.map(\.rawValue)
+
+    static let requestAccess = Tool(
+        name: "request_access",
+        title: "Ask for access",
+        description: "Ask the user once for several kinds of data, before calling the tools that read them. FitVault shows one question instead of one per tool. health covers steps, heart rate, HRV, stress and Body Battery. plans covers goals, training and meal plans, grocery lists and notes. Ask only for what you need and for the shortest period. A night has the date it ended on, so for last night use today as from and to.",
+        inputSchema: Schema.object([
+            "data": Schema.list(of: Schema.choice(requestable, "Kind of data"), "Kinds of data"),
+            "from": from,
+            "to": to,
+        ], required: ["data"]),
+        annotations: read
+    )
+
     static let readTools: [Tool] = [
         Tool(
             name: "vault_overview",

@@ -89,6 +89,8 @@ targets:
         product: FitVaultCore
       - package: FitVault
         product: FitVaultLive
+      - package: FitVault
+        product: FitVaultMCP
       - package: GarminPersonalAPI
       - package: Sparkle
       - package: Swingback

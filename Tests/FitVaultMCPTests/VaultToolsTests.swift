@@ -98,7 +98,7 @@ struct VaultToolsTests {
                 }
             }
         }
-        for tool in ToolCatalog.all {
+        for tool in ToolCatalog.all + [ToolCatalog.requestAccess] {
             check(tool.inputSchema, tool.name)
         }
     }

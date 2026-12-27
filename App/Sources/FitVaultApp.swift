@@ -99,7 +99,7 @@ struct MenuBarLabel: View {
 
     @ViewBuilder
     var label: some View {
-        if model.watch.showsHeartRate {
+        if model.watch.showsHeartRate, !model.ai.isAsking {
             HStack(spacing: 3) {
                 Image(systemName: model.watch.isLive ? "heart.fill" : "heart")
                 Text(model.watch.heartRate.map(String.init) ?? "--")
@@ -109,6 +109,7 @@ struct MenuBarLabel: View {
             .accessibilityLabel(model.watch.heartRate.map { "Heart rate \($0) beats per minute" } ?? "Heart rate unavailable")
         } else {
             Image(systemName: model.menuBarSymbol)
+                .accessibilityLabel(model.ai.isAsking ? "FitVault, an AI app is waiting for your answer" : "FitVault")
         }
     }
 }

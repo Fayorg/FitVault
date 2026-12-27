@@ -12,6 +12,33 @@ struct ToolError: Error {
     }
 }
 
+public struct ToolAnswer: Codable, Sendable, Equatable {
+    public let text: String
+    public let isError: Bool
+
+    public static func failure(_ text: String) -> ToolAnswer {
+        ToolAnswer(text: text, isError: true)
+    }
+
+    static func catching(_ body: () async throws -> String) async -> ToolAnswer {
+        do {
+            return ToolAnswer(text: try await body(), isError: false)
+        } catch let error as ToolError {
+            return failure(error.message)
+        } catch let error as DatabaseError {
+            return failure("SQLite error: \(error.message ?? error.description)")
+        } catch let error as MCPError {
+            return failure(error.errorDescription ?? "\(error)")
+        } catch {
+            return failure("Error: \(error.localizedDescription)")
+        }
+    }
+
+    var result: CallTool.Result {
+        CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)], isError: isError)
+    }
+}
+
 struct Arguments {
     let values: [String: Value]
 

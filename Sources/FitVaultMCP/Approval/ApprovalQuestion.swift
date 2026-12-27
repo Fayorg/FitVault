@@ -1,0 +1,85 @@
+import FitVaultCore
+import Foundation
+import GarminPersonalAPI
+
+public struct ApprovalQuestion: Sendable, Identifiable, Equatable {
+    public struct Item: Sendable, Hashable {
+        public let title: String?
+        public let lines: [AccessText.Line]
+    }
+
+    public let caller: Caller
+    public let approvals: [PendingApproval]
+
+    public var id: String {
+        "\(caller.id)|\(isChange)"
+    }
+
+    public var ids: Set<UUID> {
+        Set(approvals.map(\.id))
+    }
+
+    public var isChange: Bool {
+        approvals.contains { $0.request.isChange }
+    }
+
+    public var callIsWaiting: Bool {
+        approvals.contains(where: \.callIsWaiting)
+    }
+
+    public var queries: [String] {
+        approvals.compactMap(\.request.query)
+    }
+
+    public static func questions(_ pending: [PendingApproval]) -> [ApprovalQuestion] {
+        var groups: [(caller: Caller, isChange: Bool, approvals: [PendingApproval])] = []
+        for approval in pending {
+            let isChange = approval.request.isChange
+            if let index = groups.firstIndex(where: { $0.caller.id == approval.caller.id && $0.isChange == isChange }) {
+                groups[index].approvals.append(approval)
+            } else {
+                groups.append((approval.caller, isChange, [approval]))
+            }
+        }
+        return groups.map { ApprovalQuestion(caller: $0.caller, approvals: $0.approvals) }
+    }
+
+    public func headline(_ text: AccessText) -> String {
+        guard approvals.count > 1 else {
+            return approvals.first.map { text.headline($0.request) } ?? ""
+        }
+        return isChange ? "make \(approvals.count) changes" : text.headline(.read(needs))
+    }
+
+    public func items(_ text: AccessText) -> [Item] {
+        if isChange {
+            return approvals.map { Item(title: approvals.count > 1 ? text.headline($0.request).capitalizedFirst : nil, lines: text.lines($0.request)) }
+        }
+        let lines = approvals.count == 1 ? text.lines(approvals[0].request) : text.lines(.read(needs))
+        return lines.isEmpty ? [] : [Item(title: nil, lines: lines)]
+    }
+
+    private var needs: [DataNeed] {
+        let all = approvals.flatMap { approval -> [DataNeed] in
+            if case .read(let needs, _, _) = approval.request {
+                return needs
+            }
+            return []
+        }
+        var kept: [DataNeed] = []
+        for need in all where !kept.contains(where: { $0.covers(need) }) {
+            kept.removeAll { need.covers($0) }
+            kept.append(need)
+        }
+        let order = DataKind.allCases
+        return kept.enumerated()
+            .sorted { (order.firstIndex(of: $0.element.kind)!, $0.offset) < (order.firstIndex(of: $1.element.kind)!, $1.offset) }
+            .map(\.element)
+    }
+}
+
+extension String {
+    var capitalizedFirst: String {
+        prefix(1).uppercased() + dropFirst()
+    }
+}

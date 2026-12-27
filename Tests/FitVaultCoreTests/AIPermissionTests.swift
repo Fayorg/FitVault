@@ -1,0 +1,50 @@
+import Foundation
+import Testing
+@testable import FitVaultCore
+
+@Suite("Settings for asking before AI apps")
+struct AIPermissionTests {
+    let permission = AIPermission(client: "claude-code|/Applications/A.app", name: "Claude Code in A", kinds: ["sleep"], changes: true)
+
+    @Test("Asking is on for new and older settings, and off stays off")
+    func saving() throws {
+        let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"syncIntervalHours":3}"#.utf8))
+        #expect(old.askBeforeAI)
+        #expect(Settings().askBeforeAI)
+        #expect(old.aiPermissions.isEmpty)
+        #expect(old.aiAskingSince == nil)
+        let settings = Settings(askBeforeAI: false, aiPermissions: [permission], aiAskingSince: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(settings)) == settings)
+    }
+
+    @Test("A list that can't be read allows nothing, a switch that can't be read is an error")
+    func broken() throws {
+        let list = try JSONDecoder().decode(Settings.self, from: Data(#"{"askBeforeAI":true,"aiPermissions":[{"client":1}]}"#.utf8))
+        #expect(list.askBeforeAI)
+        #expect(list.aiPermissions.isEmpty)
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(Settings.self, from: Data(#"{"askBeforeAI":"yes"}"#.utf8))
+        }
+    }
+
+    @Test("A backup carries no permissions and restoring one changes nothing here")
+    func backups() {
+        let here = Settings(askBeforeAI: true, aiPermissions: [permission], aiAskingSince: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(here.withoutThisMac().aiPermissions.isEmpty)
+        #expect(here.withoutThisMac().aiAskingSince == nil)
+        let restored = here.restoring(Settings(askBeforeAI: false, aiPermissions: [AIPermission(client: "other", name: "Other", changes: true)]))
+        #expect(restored.askBeforeAI)
+        #expect(restored.aiPermissions == [permission])
+        #expect(restored.aiAskingSince == here.aiAskingSince)
+    }
+
+    @Test("The socket sits in the data folder, or in a private folder when the path is too long")
+    func socket() {
+        let short = Paths(root: URL(fileURLWithPath: "/Users/a/FitVault", isDirectory: true))
+        #expect(short.aiSocket.path == "/Users/a/FitVault/ai.sock")
+        let long = Paths(root: URL(fileURLWithPath: "/Users/a/" + String(repeating: "b", count: 120), isDirectory: true))
+        #expect(long.aiSocket.path.utf8.count <= Paths.socketPathLimit)
+        #expect(long.aiSocket == Paths(root: long.root).aiSocket)
+        #expect(long.aiSocket != Paths(root: long.root.appendingPathComponent("c")).aiSocket)
+    }
+}
