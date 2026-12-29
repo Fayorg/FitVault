@@ -21,7 +21,7 @@ struct AIAppsSettings: View {
         NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)
     }
 
-    static let iconSize: CGFloat = 32
+    static let iconSize = AppIcon.standardSize
     static let iconSpacing: CGFloat = 10
     static let buttonWidth: CGFloat = 92
 
@@ -99,6 +99,7 @@ struct AIAppsSettings: View {
                 }
             }
             AIPrivacySection()
+            AIReadsSection()
             if let connector {
                 Section("Other apps") {
                     if !missing.isEmpty {
@@ -131,7 +132,7 @@ struct AIAppsSettings: View {
     func appRow(_ row: Row, _ connector: Connector) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: Self.iconSpacing) {
-                icon(row)
+                AppIcon(application: row.applicationURL)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.app.name)
                     status(row)
@@ -250,7 +251,7 @@ struct AIAppsSettings: View {
 
     func missingRow(_ row: Row, _ connector: Connector) -> some View {
         HStack(spacing: Self.iconSpacing) {
-            placeholderIcon
+            AppIcon(application: nil)
                 .opacity(0.6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.app.name)
@@ -267,30 +268,6 @@ struct AIAppsSettings: View {
             .help(connector.instructions(for: row.app))
         }
         .padding(.vertical, 2)
-    }
-
-    @ViewBuilder
-    func icon(_ row: Row) -> some View {
-        if let url = row.applicationURL {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                .resizable()
-                .interpolation(.high)
-                .frame(width: Self.iconSize, height: Self.iconSize)
-        } else {
-            placeholderIcon
-        }
-    }
-
-    var placeholderIcon: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.secondary.opacity(0.14))
-            .frame(width: Self.iconSize - 6, height: Self.iconSize - 6)
-            .overlay {
-                Image(systemName: "apple.terminal")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: Self.iconSize, height: Self.iconSize)
     }
 
     func snippet(_ text: String, id: String) -> some View {

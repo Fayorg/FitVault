@@ -238,6 +238,7 @@ final class AppModel {
         guard !isLocked, !needsOnboarding, !syncing, !connectWebSigningIn, !restoringBackup, lockStep == nil else {
             return
         }
+        await removeOldAIReads()
         let due = nextSyncAt.map { $0 <= Date() } ?? true
         if due {
             sync()
