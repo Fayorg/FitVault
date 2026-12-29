@@ -251,6 +251,12 @@ public struct RestoreManager: Sendable {
                 result.keptEntries = 0
             }
         }
+        if let live, !isFresh {
+            let isDamaged = savesUndo && undoName == nil
+            do {
+                try await keepReadHistory(from: live, in: queue)
+            } catch where isDamaged {}
+        }
         try Task.checkCancellation()
         onEvent(.restoring)
         if let live {
@@ -362,6 +368,20 @@ public struct RestoreManager: Sendable {
                 }
             }
             return kept
+        }
+    }
+
+    private func keepReadHistory(from live: AppDatabase, in staged: DatabaseQueue) async throws {
+        let (columns, rows) = try await live.writer.read { db in
+            let columns = try db.columns(in: "ai_read").map(\.name).joined(separator: ", ")
+            return (columns, try Row.fetchAll(db, sql: "SELECT \(columns) FROM ai_read").map { Array($0.databaseValues) })
+        }
+        try await staged.write { db in
+            try db.execute(sql: "DELETE FROM ai_read")
+            for row in rows {
+                let marks = Array(repeating: "?", count: row.count).joined(separator: ", ")
+                try db.execute(sql: "INSERT INTO ai_read (\(columns)) VALUES (\(marks))", arguments: StatementArguments(row))
+            }
         }
     }
 

@@ -62,6 +62,53 @@ struct RestoreTests {
         }
     }
 
+    @Test("A restore and its undo keep the current list of what AI apps read", arguments: [true, false])
+    func readHistory(keepsNewerEntries: Bool) async throws {
+        func add(_ app: String) async throws {
+            try await bench.database.writer.write {
+                try $0.execute(sql: "INSERT INTO ai_read (read_at, client, app, data, allowed) VALUES ('2026-12-14T08:00:00Z', 'a', ?, '[]', 'clicked')", arguments: [app])
+            }
+        }
+        func apps() async throws -> [String] {
+            try await bench.database.writer.read { try String.fetchAll($0, sql: "SELECT app FROM ai_read ORDER BY id") }
+        }
+        let bench = try BackupBench()
+        try await bench.seed()
+        try await add("Before the backup")
+        _ = try await bench.runner.run()
+        let origin = try await bench.newest()
+        bench.setToday("2026-12-16")
+        try await bench.database.writer.write { try $0.execute(sql: "DELETE FROM ai_read") }
+        try await add("After the backup")
+        let opened = try await bench.restorer.open(origin)
+        defer { opened.discard() }
+        #expect(try await bench.restorer.preview(opened, database: bench.database).newerCount == 0)
+        let result = try await bench.restorer.restore(opened, from: origin, options: RestoreOptions(keepsNewerEntries: keepsNewerEntries), database: bench.database)
+        #expect(result.keptEntries == 0)
+        #expect(try await apps() == ["After the backup"])
+        try await add("After the restore")
+        _ = try await bench.restorer.undo(database: bench.database)
+        #expect(try await apps() == ["After the backup", "After the restore"])
+    }
+
+    @Test("A new Mac gets the list of what AI apps read from the backup")
+    func readHistoryOnNewMac() async throws {
+        let old = try BackupBench()
+        try await old.seed()
+        try await old.database.writer.write {
+            try $0.execute(sql: "INSERT INTO ai_read (read_at, client, app, data, allowed) VALUES ('2026-12-14T08:00:00Z', 'a', 'Claude', '[]', 'clicked')")
+        }
+        try old.addRemote(encrypted: false)
+        _ = try await old.runner.run(["nas"])
+        let new = try BackupBench(mac: "New Mac", remote: old.remote, history: false)
+        let place = try #require(try old.vault.loadSettings().backupPlace("nas"))
+        let origin = RestoreOrigin.place(place, try #require(try await new.places.backups(in: place).first))
+        let opened = try await new.restorer.open(origin)
+        defer { opened.discard() }
+        _ = try await new.restorer.restore(opened, from: origin, database: new.database)
+        #expect(try await new.count("ai_read") == 1)
+    }
+
     @Test("Newer entries can be left out, and undo is offered for a week")
     func withoutNewer() async throws {
         let bench = try BackupBench()
