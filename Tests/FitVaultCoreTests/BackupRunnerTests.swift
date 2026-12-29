@@ -78,7 +78,7 @@ struct BackupRunnerTests {
         #expect(opened.manifest.firstDay == "2026-11-25")
         #expect(opened.manifest.lastDay == "2026-12-14")
         #expect(opened.manifest.activityFiles.map(\.id) == [7, 8])
-        #expect(opened.manifest.databaseVersion == "v4-sleep-stage")
+        #expect(opened.manifest.databaseVersion == "v5-ai-read")
         #expect(opened.settings?.historyStart == CalendarDate("2026-01-01"))
         #expect(opened.settings?.backupPlaces == [.thisMac])
         #expect(opened.settings?.watchName == nil)

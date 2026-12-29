@@ -337,6 +337,10 @@ struct LockedVaultTests {
         #expect(file.lastPathComponent == "data.json")
         #expect(file.path.hasPrefix(harness.app.paths.exports.path))
         #expect(try Data(contentsOf: file).count == Int(bytes))
+        let reads = try await harness.app.openDatabase().writer.read { try ReadHistory.reads($0) }
+        #expect(reads.map(\.allowed) == [.clicked])
+        #expect(reads.map(ReadHistoryText().headline) == ["Everything in your vault"])
+        #expect(reads.map(ReadHistoryText().detail) == ["Any date, saved as a JSON file"])
     }
 
     @Test("What an export question says", arguments: [

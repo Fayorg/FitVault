@@ -89,8 +89,22 @@ struct ApprovalBook {
         return refusals.contains { $0.client == client && $0.until > now && request.asksForAll(of: $0.request) } ? .refused : .unknown
     }
 
+    func allowance(of request: AccessRequest, client: String, now: Date) -> Allowance {
+        if oneTimeAnswers.contains(where: { $0.client == client && $0.request == request && $0.until > now }) {
+            return .clicked
+        }
+        guard case .read(let needs, _, _, _) = request else {
+            return .earlier
+        }
+        return needs.allSatisfy { isAlwaysAllowed($0.kind, client: client) } ? .always : .earlier
+    }
+
+    private func isAlwaysAllowed(_ kind: DataKind, client: String) -> Bool {
+        permissions.contains { $0.client == client && $0.reads.compactMap(DataKind.init).contains { $0.covers(kind) } }
+    }
+
     func covers(_ need: DataNeed, client: String, now: Date) -> Bool {
-        if permissions.contains(where: { $0.client == client && $0.reads.compactMap(DataKind.init).contains { $0.covers(need.kind) } }) {
+        if isAlwaysAllowed(need.kind, client: client) {
             return true
         }
         return reads.contains { $0.client == client && $0.until > now && $0.need.covers(need) }

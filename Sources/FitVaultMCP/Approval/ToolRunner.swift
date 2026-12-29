@@ -1,3 +1,4 @@
+import Darwin
 import FitVaultCore
 import Foundation
 import GarminPersonalAPI
@@ -24,8 +25,9 @@ public actor ToolRunner {
     }
 
     public func call(_ name: String, arguments: [String: Value]?, client: ClientInfo) async throws -> ToolAnswer {
-        try await answer(AppRequest(client: client, tool: name, arguments: arguments)) { tools in
-            await tools.answer(name, arguments: arguments)
+        let request = AppRequest(client: client, tool: name, arguments: arguments)
+        return try await answer(request) { tools in
+            await tools.answerWithoutAsking(request, from: Caller(client: client, pid: getpid()))
         }
     }
 

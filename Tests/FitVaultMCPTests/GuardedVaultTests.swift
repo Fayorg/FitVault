@@ -57,6 +57,10 @@ private final class GuardedHarness {
         await eventually { desk.pending.isEmpty }
     }
 
+    func reads() throws -> [AIRead] {
+        try vault.openDatabase().writer.read { try ReadHistory.reads($0) }
+    }
+
     func meals() throws -> Int {
         try vault.openDatabase().writer.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM meal_log") ?? 0 }
     }
@@ -354,6 +358,126 @@ struct GuardedVaultTests {
         #expect(try await call.value.isError != true)
         await client.disconnect()
         await server.stop()
+    }
+}
+
+@MainActor
+@Suite("Saving what AI apps read", .timeLimit(.minutes(1)))
+struct RecordedReadTests {
+    static let today = CalendarDate.today()
+
+    @Test("Allowed reads are saved with how they were allowed")
+    func allowed() async throws {
+        let harness = try GuardedHarness()
+        defer { harness.remove() }
+        harness.desk.permissions = []
+        try harness.listen()
+        let runner = harness.runner()
+        let call = Task { try await runner.call("read_sleep", arguments: ["from": "today"], client: harness.client) }
+        harness.desk.answer([try await harness.question().id], with: .allow)
+        #expect(try await !call.value.isError)
+        #expect(try await !runner.call("read_sleep", arguments: ["from": "today"], client: harness.client).isError)
+        let query = Task { try await runner.call("run_sql", arguments: ["sql": "SELECT target AS secret FROM goal"], client: harness.client) }
+        harness.desk.answer([try await harness.question().id], with: .allowAlways)
+        #expect(try await !query.value.isError)
+        #expect(try await !runner.call("read_goals", arguments: nil, client: harness.client).isError)
+        let reads = try harness.reads().reversed() as [AIRead]
+        #expect(reads.map(\.allowed) == [.clicked, .earlier, .clicked, .always])
+        #expect(reads.map(\.needs) == [
+            [DataNeed(.sleep, .days(Self.today, Self.today))], [DataNeed(.sleep, .days(Self.today, Self.today))],
+            [DataNeed(.goals, .undated)], [DataNeed(.goals, .undated)],
+        ])
+        #expect(reads.map(\.usesOwnQuery) == [false, false, true, false])
+        #expect(reads.allSatisfy { $0.app.hasPrefix("Claude Code") && $0.client.hasPrefix("claude-code|") })
+        let saved = try await harness.vault.openDatabase().writer.read { try Row.fetchAll($0, sql: "SELECT * FROM ai_read").map(\.description).joined() }
+        for text in ["secret", "75 kg", "27000"] {
+            #expect(!saved.contains(text), "\(text)")
+        }
+    }
+
+    @Test("Only data that reached an app is saved: no refusals, mistakes, changes, overviews or requests in advance")
+    func notSaved() async throws {
+        let harness = try GuardedHarness()
+        defer { harness.remove() }
+        try harness.listen()
+        let runner = harness.runner()
+        func call(_ tool: String, _ arguments: [String: Value], _ choice: ApprovalChoice?) async throws -> ToolAnswer {
+            let call = Task { try await runner.call(tool, arguments: arguments, client: harness.client) }
+            if let choice {
+                harness.desk.answer([try await harness.question().id], with: choice)
+            }
+            return try await call.value
+        }
+        #expect(try await call("read_sleep", ["from": "today"], .refuse).isError)
+        #expect(try await call("run_sql", ["sql": "SELECT * FROM missing"], nil).isError)
+        #expect(try await call("run_sql", ["sql": "SELECT json('{') FROM profile"], .allow).isError)
+        #expect(try await !call("log_meal", ["description": "Oats"], .allow).isError)
+        #expect(try await !call("vault_overview", [:], nil).isError)
+        #expect(try await !call("describe_schema", [:], nil).isError)
+        #expect(try await !call("request_access", ["data": [["kind": "goals"]]], .allow).isError)
+        #expect(try harness.reads().isEmpty)
+        #expect(try await !call("read_goals", [:], nil).isError)
+        #expect(try harness.reads().map(\.allowed) == [.earlier])
+    }
+
+    @Test("A call that gave up is saved only when the app gets the data")
+    func late() async throws {
+        let harness = try GuardedHarness(patience: .milliseconds(100))
+        defer { harness.remove() }
+        try harness.listen()
+        let runner = harness.runner()
+        #expect(try await runner.call("read_goals", arguments: nil, client: harness.client) == .failure(ApprovalReply.waiting))
+        harness.desk.answer([try await harness.question().id], with: .allow)
+        #expect(try harness.reads().isEmpty)
+        #expect(try await !runner.call("read_goals", arguments: nil, client: harness.client).isError)
+        #expect(try harness.reads().count == 1)
+    }
+
+    @Test("With questions off, reads are saved too, with and without the app", arguments: [true, false])
+    func questionsOff(throughApp: Bool) async throws {
+        let harness = try GuardedHarness(asking: false)
+        defer { harness.remove() }
+        func call(_ tool: String, _ arguments: [String: Value]? = nil) async throws -> ToolAnswer {
+            guard throughApp else {
+                return try await harness.runner().call(tool, arguments: arguments, client: harness.client)
+            }
+            let guarded = GuardedVault(desk: harness.desk, vault: harness.vault)
+            return await guarded.handle(AppRequest(client: harness.client, tool: tool, arguments: arguments), from: Caller(client: harness.client, pid: getpid()))
+        }
+        #expect(try await call("read_sleep", ["from": "today"]).text.contains("81"))
+        #expect(try await !call("log_meal", ["description": "Oats"]).isError)
+        #expect(try await !call("vault_overview").isError)
+        #expect(try await call("read_activity", ["id": 99]).text.contains("No activity with id 99"))
+        #expect(try await call("read_activity").isError)
+        #expect(try await call("sleep").text.contains("restart this app"))
+        let reads = try harness.reads()
+        #expect(reads.map(\.allowed) == [.questionsOff])
+        #expect(reads.first?.needs == [DataNeed(.sleep, .days(Self.today, Self.today))])
+        #expect(reads.first?.app.hasPrefix("Claude Code") == true)
+    }
+
+    @Test("Data that can't be added to the list isn't shared", arguments: [true, false])
+    func unrecorded(asking: Bool) async throws {
+        let harness = try GuardedHarness(asking: asking)
+        defer { harness.remove() }
+        harness.desk.permissions = [AIPermission(client: Caller(client: harness.client, pid: getpid()).id, name: "Claude Code", reads: ["goals"])]
+        try harness.listen()
+        try await harness.vault.openDatabase().writer.write { try $0.execute(sql: "DROP TABLE ai_read") }
+        let answer = try await harness.runner().call("read_goals", arguments: nil, client: harness.client)
+        #expect(answer == .failure(VaultTools.unrecorded.message))
+    }
+
+    @Test("AI apps can't see the list")
+    func hidden() async throws {
+        let harness = try GuardedHarness(asking: false)
+        defer { harness.remove() }
+        #expect(try await !harness.runner().call("read_goals", arguments: nil, client: harness.client).isError)
+        for sql in ["SELECT * FROM ai_read", "SELECT app FROM main.ai_read", "SELECT COUNT(*) FROM ai_read"] {
+            #expect(try await harness.runner().call("run_sql", arguments: ["sql": .string(sql)], client: harness.client).isError, "\(sql)")
+        }
+        for tool in ["vault_overview", "describe_schema"] {
+            #expect(try await !harness.runner().call(tool, arguments: nil, client: harness.client).text.contains("ai_read"), "\(tool)")
+        }
     }
 }
 

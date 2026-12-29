@@ -57,25 +57,25 @@ public struct GuardedVault: Sendable {
             return .failure("FitVault couldn't open the vault: \(error.localizedDescription)")
         }
         guard vault.asksBeforeAI else {
-            return await run(request, tools)
+            return await tools.answerWithoutAsking(request, from: caller)
         }
         let access: AccessRequest?
         do {
-            access = if let tool = request.tool { try await tools.access(to: tool, arguments: request.arguments) } else { nil }
+            access = try await tools.access(to: request)
         } catch {
             return await ToolAnswer.catching { throw error }
         }
         if request.tool == "request_access", await desk.period == .everyTime {
             return ToolAnswer(text: ApprovalReply.eachRequest, isError: false)
         }
-        if let access {
-            switch await desk.ask(access, from: caller, patience: ContinuousClock.now.duration(to: deadline)) {
-            case .allowed: break
-            case .refused: return .failure(ApprovalReply.refused)
-            case .waiting: return .failure(ApprovalReply.waiting)
-            }
+        guard let access else {
+            return await tools.answer(request)
         }
-        return await run(request, tools)
+        switch await desk.ask(access, from: caller, patience: ContinuousClock.now.duration(to: deadline)) {
+        case .allowed(let allowance): return await tools.answer(request, reading: access, from: caller, allowed: allowance)
+        case .refused: return .failure(ApprovalReply.refused)
+        case .waiting: return .failure(ApprovalReply.waiting)
+        }
     }
 
     public func run(_ command: AppCommand, from caller: Caller, print: @escaping VaultCommands.Printer) async -> Int32 {
@@ -83,27 +83,39 @@ public struct GuardedVault: Sendable {
             guard await door?.wait(for: caller, patience: Self.commandPatience) ?? .open == .open else {
                 throw CommandError(CommandReply.locked)
             }
-            if vault.asksBeforeAI, let access = try await VaultTools.open(vault: vault).access(to: command) {
-                switch await desk.ask(access, from: caller, patience: Self.commandPatience) {
-                case .allowed: break
-                case .refused: throw CommandError(CommandReply.refused)
-                case .waiting: throw CommandError(CommandReply.waiting)
-                }
+            let tools = vault.asksBeforeAI ? try VaultTools.open(vault: vault) : nil
+            guard let tools, let access = try await tools.access(to: command) else {
+                return try await VaultCommands(vault: vault, handsOver: true, print: print).run(command)
             }
-            return try await VaultCommands(vault: vault, handsOver: true, print: print).run(command)
+            switch await desk.ask(access, from: caller, patience: Self.commandPatience) {
+            case .allowed(let allowance):
+                let output = HeldOutput()
+                let code = try await VaultCommands(vault: vault, handsOver: true, print: output.hold).run(command)
+                if code == 0 {
+                    try await tools.record(access, from: caller, allowed: allowance)
+                }
+                output.release(to: print)
+                return code
+            case .refused: throw CommandError(CommandReply.refused)
+            case .waiting: throw CommandError(CommandReply.waiting)
+            }
         } catch {
             print(.problem("Error: \((error as? ToolError)?.message ?? error.localizedDescription)"))
             return 1
         }
     }
+}
 
-    private func run(_ request: AppRequest, _ tools: VaultTools) async -> ToolAnswer {
-        if let tool = request.tool {
-            return await tools.answer(tool, arguments: request.arguments)
-        }
-        return await ToolAnswer.catching {
-            try await tools.resource(request.resource ?? "")
-        }
+private final class HeldOutput: @unchecked Sendable {
+    private let lock = NSLock()
+    private var outputs: [CommandOutput] = []
+
+    func hold(_ output: CommandOutput) {
+        lock.withLock { outputs.append(output) }
+    }
+
+    func release(to print: VaultCommands.Printer) {
+        lock.withLock { outputs }.forEach(print)
     }
 }
 

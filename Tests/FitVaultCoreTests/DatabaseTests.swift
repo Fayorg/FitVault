@@ -16,7 +16,7 @@ struct DatabaseTests {
             "raw_payload", "activity_file", "sync_state", "sync_run", "daily_summary", "sleep", "hrv", "weight",
             "vo2max", "heart_rate_daily", "activity", "exercise_set", "workout_step", "nutrition_daily", "food_log",
             "weight_goal", "profile", "goal", "training_plan", "meal_plan", "grocery_list", "note", "meal_log",
-            "strength_log", "steps_interval", "connect_web_restore", "sleep_stage", "v_weight_daily", "v_nutrition_daily", "v_week",
+            "strength_log", "steps_interval", "connect_web_restore", "sleep_stage", "ai_read", "v_weight_daily", "v_nutrition_daily", "v_week",
         ] {
             #expect(names.contains(name), "missing \(name)")
         }
