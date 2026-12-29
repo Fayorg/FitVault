@@ -117,6 +117,26 @@ Good to know:
 
 This stops the FitVault tools, not every way to your files. An AI app that can run commands on your Mac, like Claude Code or Codex, could still open FitVault's files or use the `fitvault` command without a question. To stop that too, [lock FitVault](security.md) with a password or PIN.
 
+## See what they read
+
+Settings > AI apps lists what AI apps read in the last 30 days: which app, when, which data and days, and whether you allowed it. Click **Show all…** for the full list.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/ai-reads-dark.png">
+  <img src="images/ai-reads-light.png" width="600" alt="The list of what AI apps read, with five reads by Claude and two by Codex today">
+</picture>
+
+FitVault saves what was read, never the data itself or the text of a query. Reads are also listed when FitVault doesn't ask you, marked **Authorization was off**. If FitVault can't add a read to the list, the app doesn't get the data.
+
+The list is in your vault, and AI apps can't see it. Entries are deleted after 30 days, or when you click **Clear history…**. Backups and the `sqlite` export contain it too. Restoring a backup on the same Mac keeps the current list.
+
+Not in the list:
+
+- Changes and requests you refused.
+- What an app did with the data afterwards.
+- Reads that go around the FitVault tools: apps that open FitVault's files, or use the `fitvault` command. With the [lock](security.md) on, the files are encrypted, and exports with the command are listed.
+- When FitVault doesn't ask you, reads by an app that has been running since before you updated from 0.6.0 or older. Restart your AI apps once after the update.
+
 ## Privacy
 
 What an app reads becomes part of your conversation and goes to its provider (Anthropic, OpenAI, Google…).
