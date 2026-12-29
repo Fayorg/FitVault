@@ -11,6 +11,7 @@ final class AIRequests {
     let desk = ApprovalDesk()
     private(set) var problem: String?
     private(set) var appsToRestart: [String] = []
+    private(set) var answeredRequests = 0
 
     @ObservationIgnored var confirm: (ApprovalQuestion) async -> Bool = { _ in true }
     @ObservationIgnored private var listener: AppListener?
@@ -41,19 +42,22 @@ final class AIRequests {
         }
         let guarded = GuardedVault(desk: desk, vault: vault, door: door)
         do {
-            listener = try AppListener(at: vault.paths.aiSocket) { command, request, pid, print in
+            listener = try AppListener(at: vault.paths.aiSocket) { [weak self] command, request, pid, print in
                 if let reason = await busy() {
                     print(.problem(reason))
                     return 1
                 }
                 let code = await guarded.run(command, from: Caller(client: request.client, pid: pid), print: print)
                 await finished()
+                await self?.countAnswer()
                 return code
-            } handler: { request, pid in
+            } handler: { [weak self] request, pid in
                 if let reason = await busy() {
                     return .failure(reason)
                 }
-                return await guarded.handle(request, from: Caller(client: request.client, pid: pid))
+                let answer = await guarded.handle(request, from: Caller(client: request.client, pid: pid))
+                await self?.countAnswer()
+                return answer
             }
             problem = nil
         } catch {
@@ -72,6 +76,10 @@ final class AIRequests {
                 .map { $0.hostApplication?.deletingPathExtension().lastPathComponent ?? "An AI app in a terminal" }
             return Set(names).sorted()
         }.value
+    }
+
+    private func countAnswer() {
+        answeredRequests += 1
     }
 
     private func showQuestions() {

@@ -25,7 +25,7 @@ public struct PendingApproval: Sendable, Identifiable, Equatable {
 @Observable
 public final class ApprovalDesk {
     public enum Answer: Sendable, Equatable {
-        case allowed
+        case allowed(Allowance)
         case refused
         case waiting
     }
@@ -86,10 +86,12 @@ public final class ApprovalDesk {
     }
 
     public func ask(_ request: AccessRequest, from caller: Caller, patience: Duration? = nil) async -> Answer {
-        let standing = book.standing(of: request, client: caller.id, now: now())
+        let now = now()
+        let standing = book.standing(of: request, client: caller.id, now: now)
         if standing != .unknown {
+            let allowance = book.allowance(of: request, client: caller.id, now: now)
             book.use(request, client: caller.id)
-            return standing == .allowed ? .allowed : .refused
+            return standing == .allowed ? .allowed(allowance) : .refused
         }
         let id = open(request, caller)
         let waiter = UUID()
@@ -127,7 +129,7 @@ public final class ApprovalDesk {
         for entry in answered where !entry.answersOnlyThisCall(choice, period) {
             book.record(choice, for: entry.approval.request, client: entry.approval.caller.id, name: entry.approval.caller.name, now: now())
         }
-        finish(ids, with: choice == .refuse ? .refused : .allowed)
+        finish(ids, with: choice == .refuse ? .refused : .allowed(.clicked))
         settleCovered()
         if book.permissions != before {
             permissionsChanged?(book.permissions)
@@ -191,7 +193,7 @@ public final class ApprovalDesk {
     private func settleCovered() {
         for approval in entries.map(\.approval) where covers(approval.request, for: approval.caller) {
             book.use(approval.request, client: approval.caller.id)
-            finish([approval.id], with: .allowed)
+            finish([approval.id], with: .allowed(.clicked))
         }
     }
 

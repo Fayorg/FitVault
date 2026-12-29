@@ -19,6 +19,34 @@ struct IconTile: View {
     }
 }
 
+struct AppIcon: View {
+    static let standardSize: CGFloat = 32
+
+    let application: URL?
+    var size = Self.standardSize
+
+    var body: some View {
+        Group {
+            if let application, FileManager.default.fileExists(atPath: application.path) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: application.path))
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.19, style: .continuous)
+                    .fill(Color.secondary.opacity(0.14))
+                    .overlay {
+                        Image(systemName: "apple.terminal")
+                            .font(.system(size: size * 0.375, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(size * 0.09)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
 struct PaneHeader<Control: View>: View {
     let pane: SettingsPane
     let title: String

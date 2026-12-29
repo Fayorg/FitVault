@@ -201,9 +201,9 @@ struct ApprovalDeskTests {
         let desk = ApprovalDesk(patience: Self.long)
         let call = await ask(desk, nights(7), shows: 1)
         desk.answer([desk.pending[0].id], with: .allow)
-        #expect(await call.value == .allowed)
+        #expect(await call.value == .allowed(.clicked))
         #expect(desk.pending.isEmpty)
-        #expect(await desk.ask(nights(3), from: claude) == .allowed)
+        #expect(await desk.ask(nights(3), from: claude) == .allowed(.earlier))
     }
 
     @Test("Don't allow answers the call and the next one doesn't ask")
@@ -224,8 +224,8 @@ struct ApprovalDeskTests {
         try? await Task.sleep(for: .milliseconds(50))
         #expect(desk.pending.count == 1)
         desk.answer([desk.pending[0].id], with: .allow)
-        #expect(await first.value == .allowed)
-        #expect(await second.value == .allowed)
+        #expect(await first.value == .allowed(.clicked))
+        #expect(await second.value == .allowed(.clicked))
     }
 
     @Test("Allowing a longer period also answers shorter ones, but not another app's")
@@ -235,8 +235,8 @@ struct ApprovalDeskTests {
         let short = await ask(desk, nights(7), shows: 2)
         let other = await ask(desk, nights(7), from: codex, shows: 3)
         desk.answer([desk.pending[0].id], with: .allow)
-        #expect(await long.value == .allowed)
-        #expect(await short.value == .allowed)
+        #expect(await long.value == .allowed(.clicked))
+        #expect(await short.value == .allowed(.clicked))
         #expect(desk.pending.map(\.caller) == [codex])
         desk.answer([desk.pending[0].id], with: .refuse)
         #expect(await other.value == .refused)
@@ -248,7 +248,7 @@ struct ApprovalDeskTests {
         let first = await ask(desk, meal("Oats"), shows: 1)
         let second = await ask(desk, meal("Oats"), shows: 2)
         desk.answer([desk.pending[0].id], with: .allow)
-        #expect(await first.value == .allowed)
+        #expect(await first.value == .allowed(.clicked))
         #expect(desk.pending.count == 1)
         desk.answer([desk.pending[0].id], with: .refuse)
         #expect(await second.value == .refused)
@@ -261,7 +261,7 @@ struct ApprovalDeskTests {
         #expect(desk.pending.map(\.callIsWaiting) == [false])
         desk.answer([desk.pending[0].id], with: .allow)
         #expect(await desk.ask(meal("Rice"), from: claude) == .waiting)
-        #expect(await desk.ask(meal("Oats"), from: claude) == .allowed)
+        #expect(await desk.ask(meal("Oats"), from: claude) == .allowed(.clicked))
         #expect(await desk.ask(meal("Oats"), from: claude) == .waiting)
     }
 
@@ -282,7 +282,7 @@ struct ApprovalDeskTests {
         let desk = ApprovalDesk(patience: Self.short, stay: Self.long)
         #expect(await desk.ask(nights(7), from: claude) == .waiting)
         desk.answer([desk.pending[0].id], with: .allow)
-        #expect(await desk.ask(nights(7), from: claude) == .allowed)
+        #expect(await desk.ask(nights(7), from: claude) == .allowed(.earlier))
     }
 
     @Test("The same change allowed twice after the calls gave up runs twice")
@@ -294,8 +294,8 @@ struct ApprovalDeskTests {
         }
         #expect(desk.pending.count == 2)
         desk.answer(Set(desk.pending.map(\.id)), with: .allow)
-        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
-        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed)
+        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed(.clicked))
+        #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .allowed(.clicked))
         #expect(await desk.ask(meal("Oats"), from: claude, patience: Self.short) == .waiting)
     }
 
@@ -303,7 +303,7 @@ struct ApprovalDeskTests {
     func everyTime(choice: ApprovalChoice) async {
         let desk = ApprovalDesk(patience: Self.long)
         desk.period = .everyTime
-        let answer = choice == .refuse ? ApprovalDesk.Answer.refused : .allowed
+        let answer = choice == .refuse ? ApprovalDesk.Answer.refused : .allowed(.clicked)
         for _ in 1...3 {
             let call = await ask(desk, nights(7), shows: 1)
             desk.answer([desk.pending[0].id], with: choice)
@@ -318,8 +318,24 @@ struct ApprovalDeskTests {
         desk.period = .everyTime
         #expect(await desk.ask(nights(7), from: claude) == .waiting)
         desk.answer([desk.pending[0].id], with: choice)
-        #expect(await desk.ask(nights(7), from: claude) == (choice == .refuse ? .refused : .allowed))
+        #expect(await desk.ask(nights(7), from: claude) == (choice == .refuse ? .refused : .allowed(.clicked)))
         #expect(await desk.ask(nights(7), from: claude) == .waiting)
+    }
+
+    @Test("An allowed read knows whether you clicked, allowed it earlier or always allow it")
+    func allowances() async {
+        let desk = ApprovalDesk(patience: Self.long)
+        desk.permissions = [AIPermission(client: "claude", name: "Claude", reads: ["weight"])]
+        #expect(await desk.ask(nights(7, .weight), from: claude) == .allowed(.always))
+        let call = await ask(desk, nights(7), shows: 1)
+        desk.answer([desk.pending[0].id], with: .allow)
+        #expect(await call.value == .allowed(.clicked))
+        #expect(await desk.ask(nights(7), from: claude) == .allowed(.earlier))
+        #expect(await desk.ask(.read([DataNeed(.sleep, .days(today, today)), DataNeed(.weight, .days(today, today))]), from: claude) == .allowed(.earlier))
+        let always = await ask(desk, nights(7, .food), shows: 1)
+        desk.answer([desk.pending[0].id], with: .allowAlways)
+        #expect(await always.value == .allowed(.clicked))
+        #expect(await desk.ask(nights(30, .food), from: claude) == .allowed(.always))
     }
 
     @Test("Choosing another period forgets the answers given so far")

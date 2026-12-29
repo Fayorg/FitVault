@@ -19,11 +19,12 @@ To go back to a database from before an upgrade, quit FitVault and copy the one 
 
 ## The database
 
-It's a normal SQLite file, so you can open it with any SQLite tool, unless you [locked FitVault](security.md). It has three kinds of tables:
+It's a normal SQLite file, so you can open it with any SQLite tool, unless you [locked FitVault](security.md). It has these kinds of tables:
 
 - **Raw answers** (`raw_payload`): every answer from Garmin, exactly as it came.
 - **Clean tables**: `daily_summary`, `sleep`, `sleep_stage`, `hrv`, `weight`, `activity`, `steps_interval` and others.
 - **Your own entries**: `goal`, `training_plan`, `meal_plan`, `grocery_list`, `note`, `meal_log` and `strength_log`.
+- **What AI apps read** (`ai_read`): the [list](ai-apps.md#see-what-they-read) of the last 30 days.
 
 The views `v_week`, `v_weight_daily` and `v_nutrition_daily` have weekly and daily totals.
 

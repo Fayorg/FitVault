@@ -58,7 +58,7 @@ enum QueryTables {
     static let ofActivities = "activity_id IN (SELECT id FROM activity WHERE \(dated))"
     static let byWeek = "week_start BETWEEN :from AND :to AND (date(week_start, '+6 days') <= :to OR :to >= :today)"
 
-    static let hidden: Set<String> = ["raw_payload", "sync_state", "sync_run", "connect_web_restore", "grdb_migrations", "sqlite_sequence"]
+    static let hidden: Set<String> = ["raw_payload", "sync_state", "sync_run", "connect_web_restore", "ai_read", "grdb_migrations", "sqlite_sequence"]
 
     static let vaultColumns: [String: [String]] = try! AppDatabase.inMemory().reader.read { db in
         let names = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")

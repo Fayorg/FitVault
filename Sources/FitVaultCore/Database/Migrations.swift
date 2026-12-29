@@ -19,8 +19,26 @@ enum Migrations {
         migrator.registerMigration("v4-sleep-stage") { db in
             try db.execute(sql: sleepStageSchema)
         }
+        migrator.registerMigration("v5-ai-read") { db in
+            try db.execute(sql: aiReadSchema)
+        }
         return migrator
     }
+
+    static let aiReadSchema = """
+    CREATE TABLE ai_read (
+        id INTEGER PRIMARY KEY,
+        read_at TEXT NOT NULL,
+        client TEXT NOT NULL,
+        app TEXT NOT NULL,
+        app_path TEXT,
+        data TEXT NOT NULL,
+        allowed TEXT NOT NULL,
+        own_query INTEGER NOT NULL DEFAULT 0,
+        saved_as TEXT
+    );
+    CREATE INDEX ai_read_read_at ON ai_read(read_at);
+    """
 
     static let sleepStageSchema = """
     CREATE TABLE sleep_stage (
